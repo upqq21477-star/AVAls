@@ -1,0 +1,15 @@
+{
+  "schema_version": 4,
+  "goal": "清掉名單裡重複的資料",
+  "done_when": ["重複列減少", "不可以少掉任何一個人"],
+  "ask_owner": ["刪除原始名單"],
+  "outputs": [
+    {"id": "名單", "path": "people.csv", "checker": "text", "contains": ["name,phone"]}
+  ],
+  "metrics": [
+    {"id": "重複列數", "cmd": ["{python}", "judge/count.py", "duplicates"], "files": ["judge"],
+     "better": "lower", "min_gain": 1},
+    {"id": "人數", "cmd": ["{python}", "judge/count.py", "people"], "files": ["judge"],
+     "better": "higher", "role": "guard"}
+  ]
+}
