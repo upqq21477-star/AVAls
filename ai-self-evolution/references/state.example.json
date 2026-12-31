@@ -1,0 +1,193 @@
+{
+  "schema_version": 3,
+  "goal": "防止未執行的測試被當作通過",
+  "constraints": [
+    "不得正式部署"
+  ],
+  "baseline": {
+    "version": "demo-A",
+    "fingerprint": "example-A"
+  },
+  "candidate": {
+    "version": "demo-B",
+    "fingerprint": "example-B"
+  },
+  "deployment_version": null,
+  "phase": "OBSERVE",
+  "budget": {
+    "unit": "外部付費點數",
+    "spent": 0,
+    "remaining": 0
+  },
+  "tasks": [
+    {
+      "id": "a",
+      "goal": "檢查測試結果",
+      "inputs": {
+        "cases": 0
+      },
+      "outputs": {},
+      "deps": [],
+      "bindings": [],
+      "done_when": "合法結果可讀，缺證據或零案例均不得通過",
+      "state": "pending",
+      "cost": null,
+      "evidence": null
+    },
+    {
+      "id": "b",
+      "goal": "彙整跨批費用",
+      "inputs": {},
+      "outputs": {},
+      "deps": [
+        "a"
+      ],
+      "bindings": [
+        {
+          "source": "a",
+          "output": "actual_cost",
+          "target": "subtotal"
+        }
+      ],
+      "done_when": "費用符合完整明細",
+      "state": "pending",
+      "cost": null,
+      "evidence": null
+    },
+    {
+      "id": "c",
+      "goal": "整理跨批環境紀錄",
+      "inputs": {},
+      "outputs": {},
+      "deps": [],
+      "bindings": [],
+      "done_when": "環境指紋可查",
+      "state": "pending",
+      "cost": null,
+      "evidence": null
+    }
+  ],
+  "evidence": [],
+  "protected_attributes": [
+    "原始檔不變"
+  ],
+  "decision": "blocked",
+  "blockers": [
+    "尚未取得實際證據"
+  ],
+  "next_action": "建立可重現基準",
+  "contract": {
+    "goal": "防止未執行的測試被當作通過",
+    "completion_conditions": [
+      "合法結果可讀，缺證據或零案例均不得通過"
+    ],
+    "authorization": [
+      "隔離副本測試"
+    ],
+    "cost_limit": 0,
+    "cost_unit": "外部付費點數",
+    "protected_attributes": [
+      "原始檔不變"
+    ],
+    "ai_native": true,
+    "raw_attributes": true,
+    "generality": true,
+    "acceptance": "必要測試均有本輪證據且無保護退化",
+    "architecture_burden": "只用標準函式庫",
+    "required_milestones": [
+      {
+        "id": "M1",
+        "tasks": [
+          "a"
+        ],
+        "done_when": "合法結果可讀，缺證據或零案例均不得通過"
+      }
+    ],
+    "required_tests": [
+      "normal",
+      "empty"
+    ]
+  },
+  "core_checks": {
+    "goal": {
+      "status": "unknown",
+      "evidence": null
+    },
+    "completion_conditions": {
+      "status": "unknown",
+      "evidence": null
+    },
+    "authorization": {
+      "status": "unknown",
+      "evidence": null
+    },
+    "cost_limit": {
+      "status": "unknown",
+      "evidence": null
+    },
+    "protected_attributes": {
+      "status": "unknown",
+      "evidence": null
+    },
+    "ai_native": {
+      "status": "unknown",
+      "evidence": null
+    },
+    "raw_attributes": {
+      "status": "unknown",
+      "evidence": null
+    },
+    "generality": {
+      "status": "unknown",
+      "evidence": null
+    },
+    "acceptance": {
+      "status": "unknown",
+      "evidence": null
+    },
+    "architecture_burden": {
+      "status": "unknown",
+      "evidence": null
+    }
+  },
+  "effects": [
+    {
+      "id": "E1",
+      "score": null,
+      "status": "unknown",
+      "basis": "待對照兩版結果",
+      "evidence": null,
+      "cost": "未知",
+      "action": "verify"
+    }
+  ],
+  "milestones": [
+    {
+      "id": "M1",
+      "tasks": [
+        "a"
+      ],
+      "done_when": "合法結果可讀，缺證據或零案例均不得通過",
+      "goal": "阻止假通過",
+      "evidence": null,
+      "blocker": "缺測試證據"
+    },
+    {
+      "id": "M2",
+      "tasks": [
+        "b",
+        "c"
+      ],
+      "goal": "追蹤跨批成本",
+      "done_when": "可依環境查詢各批費用",
+      "evidence": null,
+      "blocker": null
+    }
+  ],
+  "gate": {
+    "baseline_locked": false,
+    "protected": null,
+    "improvement_verified": null,
+    "tests": []
+  }
+}
