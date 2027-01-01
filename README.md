@@ -4,7 +4,7 @@
 
 在名單去重範例中，第一種方法誤刪一位成員，AVAls 拒絕這版。換方法後，重複列從 **2 → 1 → 0**，三位成員都還在。[看這個範例](examples/learning/contract.json)
 
-**v3.8 候選版** · [AI 操作說明](ai-self-evolution/SKILL.md) · [跨對話交接](#handoff) · [下載候選版 ZIP](https://github.com/upqq21477-star/AVAls/archive/refs/heads/review/avals-v3.8.zip) · [下期預告](#v39-preview)
+**v3.8 主線版** · [AI 操作說明](ai-self-evolution/SKILL.md) · [跨對話交接](#handoff) · [下載主線版 ZIP](https://github.com/upqq21477-star/AVAls/archive/refs/heads/main.zip) · [下期預告](#v39-preview)
 
 **v3.8 能記住哪次比較白費了。** 同一份名單上，若上次試過的備選方法只打成平手，或誤刪了成員，這次可以把試作機會留給原方法。在兩組重跑範例中，五次額度結束時各少留一筆重複資料。第一次遇到仍有試錯成本。[看前後對照](docs/changes.md#repeat-results)
 
@@ -17,7 +17,7 @@
 把括號換成你的需求，附上檔案或 AI 有權讀取的專案網址。用手機也能開始。
 
 ```text
-請用 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.8
+請用 https://github.com/upqq21477-star/AVAls
 先讀 README 和 ai-self-evolution/SKILL.md。
 
 我要改善〔作品或流程〕，問題是〔目前的錯誤〕。
@@ -70,7 +70,7 @@ AI 把要求寫入專案自己的 `contract.json`，保留原件，另做一份�
 **請目前的 AI 整理交接包**
 
 ```text
-請依 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.8 的 README
+請依 https://github.com/upqq21477-star/AVAls 的 README
 交接清單，打包作品、驗收紀錄與接手資訊。
 保留相對路徑，只交給我。最新進度核對檔請另外交給我保管。
 附一份交接摘要，寫出各版本的路徑、最後裁決及下一個動作。
@@ -81,7 +81,7 @@ AI 把要求寫入專案自己的 `contract.json`，保留原件，另做一份�
 **交給下一個 AI 的題詞**
 
 ```text
-請用 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.8 接續附件中的工作。
+請用 https://github.com/upqq21477-star/AVAls 接續附件中的工作。
 先讀 ai-self-evolution/SKILL.md。沿用原契約與我另給的鎖定編號。
 確認已掛載擁有者另存的最新核對檔，舊鎖先人工核實。
 用 status 核對目標、現行版、最佳副本、上輪裁決與未完成事項。
@@ -116,7 +116,7 @@ AI 把要求寫入專案自己的 `contract.json`，保留原件，另做一份�
 
 **想先試用？** 把這句貼給能執行 Python 的 AI。
 
-> 請從 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.8 讀取 README，檢視並在隔離環境跑「實作一」的名單範例。只用範例資料，回報第一輪為何拒絕、後兩輪的重複列數，以及原件有沒有改變。
+> 請從 https://github.com/upqq21477-star/AVAls 讀取 README，檢視並在隔離環境跑「實作一」的名單範例。只用範例資料，回報第一輪為何拒絕、後兩輪的重複列數，以及原件有沒有改變。
 
 手動試跑需要 Python 3.9 以上和 Bash。從倉庫根目錄執行下方範例。給 AI 使用時可直接讀取[操作規格](ai-self-evolution/references/format.md)，該文件中的命令從技能目錄開始。
 

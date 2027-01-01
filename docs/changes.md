@@ -2,7 +2,9 @@
 
 <a id="repeat-results"></a>
 
-## v3.8 候選 · 相同工作重跑時避免無效對照
+## v3.8 主線版 · 相同工作重跑時避免無效對照
+
+[受測版本 dfa3012](https://github.com/upqq21477-star/AVAls/commit/dfa3012ecfad70e962d9be5b1ccf92f31d41b437) 通過 209 項測試，含原有 193 項。經擁有者指示併入主線，僅另更新首頁連結與版本說明。外部驗收程式回傳 `awaiting_review`，尚無獨立簽章。
 
 若另一個任務已在相同條件下試過兩種方法，可選擇提供原始對照。重跑時，備選曾落敗或被拒就把該次機會留給主方法。備選曾勝出仍要重新驗收。近期預測連續偏高或偏低至少兩次，且樣本內誤差同向時，才修正進度估算。預設仍是單試。[命令及限制](../ai-self-evolution/references/format.md#prior38) · [16 項新增測試](../ai-self-evolution/scripts/test_calibration.py)
 
