@@ -94,3 +94,44 @@ def rank(strategies, observations, source, limit, *, ranges=None, hints=None):
         eligible.sort(key=lambda r: r["strategy"] == policy["previous"])
     return {"next": eligible[0]["strategy"] if eligible else None, "choices": choices,
             "policy": policy}
+
+
+def alternative(plan):
+    """Prefer a genuine counterfactual. Otherwise explore a fresh local strategy."""
+    if plan["stop"] or plan["remaining"] < 2:
+        return None
+    local = plan["policy"].get("without_experience")
+    if local and local != plan["next"]:
+        return {"kind": "transfer", "strategy": local}
+    for row in plan["choices"]:
+        if (row["strategy"] != plan["next"] and row["reason"] == "untried"
+                and not row["blocked"]):
+            return {"kind": "explore", "strategy": row["strategy"]}
+    return None
+
+
+def compare(primary, other, metrics):
+    """Return chosen index and evidence. Do not price quality with elapsed time."""
+    pair = (primary, other)
+    if any(r.get("inconclusive") or r["decision"] == "blocked" for r in pair):
+        return None, "unknown"
+    values = [{v["id"]: v for v in r.get("metrics", [])} for r in pair]
+    for key in values[0].keys() & values[1].keys():
+        a, b = (v[key] for v in values)
+        if a["old"] != b["old"] or a["best"] != b["best"]:
+            return None, "unstable_baseline"
+    valid = [i for i, r in enumerate(pair) if r["decision"] == "accept_candidate"]
+    if len(valid) != 2:
+        return (valid[0], "only_one_passed") if valid else (None, "neither_passed")
+    differences, gains = [], []
+    for m in metrics:
+        a, b = (v[m["id"]] for v in values)
+        diff = (b["new"] - a["new"]) * (1 if m["better"] == "higher" else -1)
+        differences.append(diff)
+        if m.get("role", "goal") == "goal" and abs(diff) >= m["min_gain"]:
+            gains.append(diff)
+    if min(differences) < 0 < max(differences):
+        return 0, "tradeoff"
+    if not gains:
+        return 0, "tie" if not any(differences) else "no_material_gain"
+    return int(gains[0] > 0), "dominance"

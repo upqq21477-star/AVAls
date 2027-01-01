@@ -1,4 +1,4 @@
-# 契約、狀態與命令 · v3.5
+# 契約、狀態與命令 · v3.6
 
 範例可直接讀取 [程式](../../examples/code/contract.json)、[資料](../../examples/data/contract.json) 與 [文章](../../examples/article/contract.json)。以下命令以技能資料夾為起點，檔名代表你的工作檔。正式專案請在倉庫外保管工作資料。
 
@@ -121,7 +121,7 @@ python3 scripts/avals.py advise locked.json --expect-lock "$ID"
 python3 scripts/avals.py step locked.json --expect-lock "$ID" --baseline old --source "$BEST_DIR" --out "$NEW_DIR"
 ```
 
-首次 BEST_DIR 指向原始目錄。後續每次核對 advise 的 source，使用相符的最佳實體副本。NEW_DIR 必須尚未存在，上層已存在，位於所有來源及報告目錄之外。step 一次只嘗試一個方法，依一般四種裁決回傳。新副本可能未通過驗收。只有 accept_candidate 能變更最佳候選，採用仍需另行決定。
+首次 BEST_DIR 指向原始目錄。後續每次核對 advise 的 source，使用相符的最佳實體副本。NEW_DIR 必須尚未存在，上層已存在，位於所有來源及報告目錄之外。step 預設一次嘗試一個方法，依一般四種裁決回傳。新副本可能未通過驗收。只有 accept_candidate 能變更最佳候選，採用仍需另行決定。
 
 ### 推薦依據
 
@@ -166,3 +166,20 @@ python3 scripts/avals.py distill source.json --expect-lock "$SOURCE_ID" --baseli
 python3 scripts/avals.py advise other.json --expect-lock "$OTHER_ID" --experience experience.json --expect-experience "$HASH"
 python3 scripts/avals.py step other.json --expect-lock "$OTHER_ID" --experience experience.json --expect-experience "$HASH" --baseline other-old --source other-old --out other-trial
 ```
+
+### 同一來源的兩個方法
+
+`advise` 自動列出 `alternative`。有可信外部經驗改變首選時，選未匯入經驗的本地首選做對照，稱為 `transfer`。其他情況依契約展開順序，挑一個與首選不同且在本環境未試、未受阻的方法，稱為 `explore`。已停止、額度少於兩次或沒有替代方法時，欄位為 `null`。不修改原鎖，不放寬上限。
+
+沿用上方兩個專案的設定，在新專案第一次試作時，以下方命令取代普通 `step`。做本地探索時省略經驗檔與指紋參數。對照只在此次呼叫生效。
+
+```bash
+python3 scripts/avals.py step other.json --expect-lock "$OTHER_ID" --experience experience.json --expect-experience "$HASH" --baseline other-old --source other-old --out other-trial --compare
+```
+
+- **次數**　第一組和第二組分別在開始前登記額度。第一組受阻或證據不完整就停，只扣一次。第一組通過、拒絕或無收益都可繼續第二組。兩組屬於一次事先指定的對照，兩組完成才判斷是否達標。不可在已達標後加試。
+- **選擇**　兩組都通過時，按每個目標與保護指標的 `better` 判斷。所有指標都不差且至少一個目標超過或等於 `min_gain` 的差距才判為 `dominance`。只有一組通過則選該組。相同、差距太小或各有優劣時保留首選。耗時不參與品質裁決，除非已納入契約指標。
+- **停止**　兩組都未過不輸出副本，有明確拒絕時回傳 `reject`，兩者都無進步則為 `no_gain`。遇到執行受阻、證據不完整或可比的原始基準與歷史最佳量測不一致，回傳 `blocked`，不提升任何候選。遇到中斷查核 `pending.slots`，完成 `resolve` 仍保留已登記次數。
+- **輸出**　只有入選的合格副本寫至 `--out`。`comparison.arms` 依執行次序列出策略、原始裁決、指紋、指標、原因與秒數。`selected` 是入選策略，`reason` 記錄依據。頂層 `seconds` 對應最後登記的單一方法，兩組與共用前置量測合計見 `comparison.measured_seconds`。不含等候、讀取歷史、報告落盤、最終複製和未完成的中斷等成本。
+- **經驗效應**　只在 `transfer` 下依結果標示 `positive`、`negative` 或 `tie`。無法分出優劣、執行失敗或本地探索時為 `unknown`。此欄只描述這一對方法的品質及通過狀況，不推估整個專案的成本或長期效益。
+- **交接**　兩份驗收報告都要保留。兩組結果一併更新進度，入選候選最後登記。通過但未被選用的組別在內部記為 `not_selected`，會占用次數並避免對相同來源再試。蒸餾時略過，不計入成功或拒絕。`advise.last_comparison` 顯示同環境最近一組對照，`benefit.outcomes` 與 `benefit.comparisons` 彙整實測。每次重新推薦、蒸餾或登記採用時都會核對學習契約的歷史報告。

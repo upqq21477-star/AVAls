@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""AVAls v3.5 通用驗收：程式自己跑測試、開檔核對、比較新舊版，不採信 AI 自己填的結果。
+"""AVAls v3.6 通用驗收：程式自己跑測試、開檔核對、比較新舊版，不採信 AI 自己填的結果。
 
   lock    鎖定契約（擁有者確認後做一次）
   check   驗收候選版
   advise  依同一環境的實測紀錄推薦方法與列出效益
-  step    在新副本執行一個已鎖定的方法，再驗收
+  step    在新副本試一個已鎖定的方法，指定 --compare 時最多試兩個
   distill 蒸餾已核對的試作結果，供其他相容工作選擇起點
   resolve 登記人工查核過的中斷，保留已用次數
   status  讀取最近裁決與最佳候選
@@ -779,7 +779,7 @@ def preview(book, locked, path, candidate, state_path):
     return info
 
 
-def record(book, result, detail, strategy, path, locked):
+def record(book, result, detail, strategy, path, locked, *, defer=False):
     if result["decision"] == "accept_candidate":
         book["best"] = result["candidate"]
         values = {r["id"]: r for r in result.get("metrics", [])}
@@ -793,6 +793,8 @@ def record(book, result, detail, strategy, path, locked):
     line.update(reverified=result.get("reverified", False), strategy=strategy,
                 failure=sorted(x.split("（")[0] for x in result["reasons"]),
                 gains=result.get("gains", []), against=result.get("against", book["best"]))
+    if "comparison" in result:
+        line["comparison"] = result["comparison"]["id"]
     if "trial" in result:
         line["scope"] = result["trial"]["scope"]
         line["inconclusive"] = result.get("inconclusive", False)
@@ -811,7 +813,8 @@ def record(book, result, detail, strategy, path, locked):
     if "trial" in result:
         book.pop("pending", None)
     book["attempts"].append(line)
-    write_json(path, book)
+    if not defer:
+        write_json(path, book)
 
 
 # ---------- 已核准的策略試作 ----------
@@ -832,7 +835,8 @@ def runtime_scope(locked):
 
 
 def verified_history(path, book, scope):
-    observations, trials, best = [], 0, None
+    observations, trials, best, comparisons = [], 0, None, []
+    pair = None
     previous, seen, trial_ids = book["baseline"], set(), set()
     for row in book["attempts"]:
         receipt = Path(str(path) + ".reports") / row["report"]
@@ -847,6 +851,8 @@ def verified_history(path, book, scope):
         seen.add(row["report"])
         if row["decision"] == "accept_candidate":
             previous, best = raw["candidate"], raw
+        if pair:
+            need(raw.get("comparison", {}).get("id") == pair["id"], "缺少配對報告")
         if "trial" not in raw:
             need("scope" not in row, "缺少試作來源")
             continue
@@ -856,11 +862,30 @@ def verified_history(path, book, scope):
              and trial["strategy"] == row["strategy"], "策略或來源不符")
         need(text(trial["id"]) and trial["id"] not in trial_ids, "試作編號重複或無效")
         trial_ids.add(trial["id"])
+        if "pair" in trial:
+            if pair:
+                need(pair["source"] == trial["source"] and pair["scope"] == trial["scope"]
+                     and pair["id"] == trial["pair"] and pair["position"] != trial["position"],
+                     "對照來源不一致")
+                pair = None
+            elif "comparison" in raw:
+                need(len(raw["comparison"]["arms"]) == 1 and row["decision"] == "blocked",
+                     "對照缺少另一份報告")
+            else:
+                pair = dict(id=trial["pair"], source=trial["source"], scope=trial["scope"],
+                            position=trial["position"])
+        need(row.get("comparison") == raw.get("comparison", {}).get("id"), "對照摘要不符")
         if row["scope"] == scope:
+            if "comparison" in raw:
+                comparisons.append(raw["comparison"])
             observations.append(dict(row, decision="blocked" if raw.get("inconclusive")
                                      else row["decision"],
                                      failure=sorted(x.split("（")[0] for x in raw["reasons"])))
-    return observations, trials, best
+            if "comparison" in raw and trial["position"] == 0 and len(raw["comparison"]["arms"]) == 2:
+                # Storage puts the winner last. Learning needs execution order.
+                observations[-2:] = reversed(observations[-2:])
+    need(not pair, "對照紀錄不完整")
+    return observations, trials, best, comparisons
 
 
 OUTCOMES = ("accept_candidate", "reject", "no_gain")
@@ -917,13 +942,16 @@ def advice(book, locked, scope, history, hints):
     from learning import rank
     contract = locked["contract"]
     policy = contract["learning"]
-    observations, trials, best = history
+    observations, trials, best, comparisons = history
     cold = not book["attempts"] and not book.get("interruptions") and "pending" not in book
     advice = rank(strategies(policy), observations, book["best"], contract.get("max_same_failures", 2),
                   ranges=policy.get("ranges"), hints=hints if cold else None)
-    costs = sum(r["seconds"] for r in observations)
+    costs = sum(r["seconds"] for r in observations) + sum(x["preflight_seconds"] for x in comparisons)
     wins = sum(r["decision"] == "accept_candidate" for r in observations)
-    used = trials + len(book.get("interruptions", [])) + int("pending" in book)
+    reserved = book.get("interruptions", []) + ([book["pending"]] if "pending" in book else [])
+    need(all(type(x.get("slots", 1)) is int and x.get("slots", 1) in (1, 2) for x in reserved),
+         "中斷次數格式錯誤")
+    used = trials + sum(x.get("slots", 1) for x in reserved)
     metrics = {m["id"]: m for m in best["metrics"]} if best else {}
     deltas = {}
     for m in items(contract, "metrics"):
@@ -941,11 +969,112 @@ def advice(book, locked, scope, history, hints):
         advice["next"] = None
     if hints:
         advice["experience"] = {"applied": cold and not stop}
+    advice["last_comparison"] = comparisons[-1] if comparisons else None
+    outcomes = {k: sum(r["decision"] == k for r in observations)
+                for k in (*OUTCOMES, "blocked", "not_selected")}
     return dict(advice, stop=stop, scope=scope, source=book["best"], current=book["current"],
                 pending=book.get("pending"), used=used, remaining=policy["max_steps"]-used,
                 metrics=deltas, benefit={"observed_steps": len(observations), "wins": wins,
                 "seconds": round(costs, 4), "seconds_per_win": round(costs/wins, 4) if wins else None,
-                "tokens": None, "fees": None}, excluded_steps=trials-len(observations))
+                "tokens": None, "fees": None, "outcomes": outcomes, "comparisons": len(comparisons)},
+                excluded_steps=trials-len(observations))
+
+
+def run_method(a, locked, book, plan, name, dest):
+    c = locked["contract"]
+    source = book["best"]
+    method = next(r for r in strategies(c["learning"]) if r["id"] == name)
+    status, log = execute(method, a.source, c.get("env_allow", []), destination=dest, expected=source)
+    if status == "pass":
+        result, detail = check(locked, a.baseline, dest, progress=book, strategy=name, trial=True)
+    else:
+        result = dict(decision="blocked", reasons=[f"策略執行未完成 {status}"], lock=book["lock"],
+                      candidate=None)
+        detail = dict(tests=[], metrics=[], outputs=[])
+    result.update(against=source, strategy=name, test_cases=sum(t["cases"] for t in detail["tests"]))
+    detail.update(strategy_log=log, strategy_status=status, selection=plan["choices"], policy=plan["policy"])
+    return result, detail
+
+
+def paired_step(a, path, locked, book, plan, started):
+    from learning import compare
+    primary = plan["next"]
+    alt = plan["alternative"]
+    names = [primary, alt["strategy"]]
+    source = book["best"]
+    pending = dict(id=uuid.uuid4().hex, strategy=primary, source=source, scope=plan["scope"],
+                   out=str(Path(a.out).resolve()), alternative=names[1], slots=1)
+    if plan.get("experience", {}).get("applied"):
+        pending["experience_sha256"] = a.expect_experience
+
+    def unchanged():
+        need(open_lock(a.locked) == locked and read_json(path) == book
+             and digest(tree(a.baseline)) == locked["baseline"] and digest(tree(a.source)) == source
+             and runtime_scope(locked) == plan["scope"], "對照中依據已變動，先人工查核")
+
+    preflight = time.monotonic() - started
+    results, details, folders = [], [], []
+    with tempfile.TemporaryDirectory(prefix="avals-pair-") as tmp:
+        for i, name in enumerate(names):
+            pending["slots"] = i + 1
+            book["pending"] = pending
+            write_json(path, book)
+            trial = dict(id=uuid.uuid4().hex, strategy=name, source=source, scope=plan["scope"],
+                         out=None, pair=pending["id"], position=i)
+            if i == 0 and "experience_sha256" in pending:
+                trial["experience_sha256"] = a.expect_experience
+            folders.append(Path(tmp)/str(i))
+            start = time.monotonic()
+            result, detail = run_method(a, locked, book, plan, name, folders[i])
+            result.update(trial=trial, seconds=round(time.monotonic()-start, 4))
+            results.append(result)
+            details.append(detail)
+            unchanged()
+            if result["decision"] == "blocked" or result.get("inconclusive"):
+                break
+
+        if len(results) == 2:
+            selected, reason = compare(*results, items(locked["contract"], "metrics"))
+        else:
+            selected, reason = None, "unknown"
+        effect = "unknown"
+        if alt["kind"] == "transfer":
+            if reason in ("dominance", "only_one_passed"):
+                effect = "negative" if selected == 1 else "positive"
+            elif reason == "tie":
+                effect = "tie"
+        arms = [dict(strategy=r["strategy"], decision=r["decision"], seconds=r["seconds"],
+                     candidate=r["candidate"], metrics={m["id"]: m["new"] for m in d["metrics"]},
+                     reasons=r["reasons"]) for r, d in zip(results, details)]
+        summary = dict(id=pending["id"], kind=alt["kind"], transfer_effect=effect,
+                       experience_sha256=pending.get("experience_sha256"),
+                       measured_seconds=round(round(preflight, 4) + sum(r["seconds"] for r in results), 4),
+                       reason=reason, selected=names[selected] if selected is not None else None,
+                       preflight_seconds=round(preflight, 4), arms=arms)
+        # The last row alone may advance best. Publish the pair in one progress-file update.
+        final = selected if selected is not None else len(results)-1
+        if selected is not None:
+            shutil.copytree(folders[selected], a.out)
+            need(digest(tree(a.out)) == results[selected]["candidate"], "對照輸出已改變")
+            results[selected]["trial"]["out"] = pending["out"]
+        elif reason in ("unknown", "unstable_baseline"):
+            results[final].update(decision="blocked", reasons=["對照結果不足，先查核兩組證據"],
+                                  inconclusive=True)
+        elif results[0]["decision"] == "reject":
+            final = 0
+        unchanged()
+        for i in [k for k in range(len(results)) if k != final] + [final]:
+            r = results[i]
+            if reason == "unstable_baseline" or (reason == "unknown" and i != final
+                                                 and r["decision"] == "accept_candidate"):
+                r.update(decision="blocked", reasons=["對照缺少可比較的驗收證據"], inconclusive=True)
+            if i != final and r["decision"] == "accept_candidate":
+                r.update(decision="not_selected", reasons=["通過單項驗收，對照未選用"])
+            if i == final:
+                r["comparison"] = summary
+            record(book, r, details[i], names[i], path, locked, defer=i != final)
+        show(results[final])
+        return EXIT[results[final]["decision"]]
 
 
 def learn(a, path, locked, book):
@@ -963,13 +1092,17 @@ def learn(a, path, locked, book):
     if a.action == "distill":
         return distill(a, locked, book, history[0])
     hints = read_experience(a, locked)
+    from learning import alternative
     plan = advice(book, locked, scope, history, hints)
+    plan["alternative"] = alternative(plan)
     if hints:
         plan["experience"]["sha256"] = a.expect_experience
     if a.action == "advise":
         show(plan)
         return 0
     need(not plan["stop"], f"停止試作 {plan['stop']}")
+    if a.compare:
+        need(plan["alternative"], "對照需要兩次剩餘額度與另一個可試方法")
     source = book["best"]
     need(digest(tree(a.baseline)) == locked["baseline"] and digest(tree(a.source)) == source,
          "基準或施工來源不一致，需使用最佳候選實體副本")
@@ -984,27 +1117,20 @@ def learn(a, path, locked, book):
                 need(v is not None, "試作前量不到基準值")
                 met.append((1 if m["better"] == "higher" else -1)*(v-until[m["id"]]) >= 0)
         need(not all(met), "基準已達停止值，無須試作")
+    if a.compare:
+        return paired_step(a, path, locked, book, plan, started)
     name = plan["next"]
-    method = next(r for r in strategies(c["learning"]) if r["id"] == name)
     trial = dict(id=uuid.uuid4().hex, strategy=name, source=source, scope=plan["scope"],
                  out=str(Path(a.out).resolve()))
     if plan.get("experience", {}).get("applied"):
         trial["experience_sha256"] = a.expect_experience
     book["pending"] = trial
     write_json(path, book)
-    status, log = execute(method, a.source, c.get("env_allow", []), destination=a.out, expected=source)
-    if status == "pass":
-        result, detail = check(locked, a.baseline, a.out, progress=book, strategy=name, trial=True)
-    else:
-        result = dict(decision="blocked", reasons=[f"策略執行未完成 {status}"], lock=book["lock"],
-                      candidate=None)
-        detail = dict(tests=[], metrics=[], outputs=[])
+    result, detail = run_method(a, locked, book, plan, name, a.out)
     need(open_lock(a.locked) == locked and read_json(path) == book
          and digest(tree(a.baseline)) == locked["baseline"] and digest(tree(a.source)) == source
          and runtime_scope(locked) == plan["scope"], "試作中依據已變動，先人工查核")
-    result.update(against=source, strategy=name, trial=trial, seconds=round(time.monotonic()-started, 4),
-                  test_cases=sum(t["cases"] for t in detail["tests"]))
-    detail.update(strategy_log=log, strategy_status=status, selection=plan["choices"], policy=plan["policy"])
+    result.update(trial=trial, seconds=round(time.monotonic()-started, 4))
     record(book, result, detail, name, path, locked)
     show(result)
     return EXIT[result["decision"]]
@@ -1060,6 +1186,8 @@ def session(a):
                 need(a.state and digest(read_json(a.state)) == last["state"], "任務狀態缺失或已變更")
             report = Path(str(path) + ".reports") / last["report"]
             need(file_sha(report) == last["report_sha256"], "驗收報告已失效")
+            if "learning" in locked["contract"]:
+                verified_history(path, book, runtime_scope(locked))
             book["adoptions"].append({"candidate": candidate, "previous": book["current"],
                                       "round": len(book["attempts"])})
             book["current"] = candidate
@@ -1132,6 +1260,7 @@ def main(argv=None):
             p.add_argument("--baseline", required=True)
             p.add_argument("--out", required=True)
         if name == "step":
+            p.add_argument("--compare", action="store_true", help="同一來源試兩個方法，佔兩次額度")
             p.add_argument("--baseline", required=True)
             p.add_argument("--source", required=True)
             p.add_argument("--out", required=True)
