@@ -1,0 +1,23 @@
+{
+  "schema_version": 5,
+  "goal": "將全部工作分成最多兩批，每批總量不超過 12 單位",
+  "done_when": {
+    "減少批次": ["batches"],
+    "容量限制": ["overflow"],
+    "批量為正整數": ["config", "batches"]
+  },
+  "outputs": [{"id":"config", "path":"batch.json", "checker":"json", "keys":["size"]}],
+  "metrics": [
+    {"id":"batches", "cmd":["{python}", "measure.py", "batches"], "files":["measure.py"], "better":"lower", "min_gain":1},
+    {"id":"overflow", "cmd":["{python}", "measure.py", "overflow"], "files":["measure.py"], "role":"guard", "better":"lower", "target":0}
+  ],
+  "learning": {
+    "inputs": ["jobs.json"],
+    "max_steps": 5,
+    "until": {"batches": 2},
+    "ranges": {"batch": {"min":1, "max":5, "step":1}},
+    "strategies": [
+      {"id":"batch", "cmd":["{python}", "tune.py", "{value}"], "files":["tune.py"]}
+    ]
+  }
+}

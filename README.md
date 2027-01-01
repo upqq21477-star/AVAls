@@ -1,10 +1,12 @@
-# AVAls · AI 自我檢測與演化 v3.4
+# AVAls · AI 自我檢測與演化 v3.5
 
 讓 AI 在多輪修改中保留有效成果，找出下一個需要改善的問題，並用同一套標準驗收。適用於反覆修正程式、整理資料、編輯文章，以及跨對話接手工作。
 
 **例子**　名單原本有 3 筆重複資料。第一輪清到 0 筆，第二輪又出現 2 筆。即使優於最初版本，第二輪仍會被拒絕。若有人數相同但成員被替換，範例也會攔下。
 
 [下載最新 ZIP](https://github.com/upqq21477-star/AVAls/archive/refs/heads/main.zip) · [技能入口](ai-self-evolution/SKILL.md) · [命令與格式](ai-self-evolution/references/format.md) · [版本差異與遷移](docs/changes.md)
+
+**v3.5**　支援限定範圍的參數搜尋與跨專案首輪建議。預設不匯入經驗。既有進度保留，但舊版試作會因程式指紋變更而排除於新推薦之外。
 
 ## 手機開始使用
 
@@ -39,15 +41,17 @@
 | 續跑與協作 | `status` 讀取進度和版本，`commit` 防止舊狀態覆蓋新狀態 |
 | 採用與部署 | 由擁有者決定。`adopt` 只登記已確認採用的版本，不會替換檔案或發布 |
 
-「演化」指可驗證的成果、操作方式和技能修訂。工具不訓練模型，也不自動發明新策略。AI 實際少做幾次、節省多少 Token 或提升多少品質，都需要專案內的量測。
+「演化」指可驗證的成果、操作方式和技能修訂。工具不訓練模型，可在授權範圍內產生參數組合，不自行撰寫新演算法。AI 實際少做幾次、節省多少 Token 或提升多少品質，都需要專案內的量測。
 
-## 一次看懂三種範例
+## 選擇練習範例
 
 | 範例 | 改善方法 | 防止誤判 |
 |---|---|---|
 | [程式](examples/code/contract.json) | 折扣超過總價時歸零 | 舊版必須跑出預期錯誤，候選須同時通過舊功能測試 |
 | [資料](examples/data/contract.json) | 減少重複列 | 比對完整欄位、所有不同列的集合與人數，禁止同人數換人 |
 | [文章](examples/article/contract.json) | 補齊日期與時間 | 先查必要詞，再由人確認內容。未核准時停在 blocked |
+| [策略學習](examples/learning/contract.json) | 根據上一次結果換方法 | 保留受保護成員，失敗也計入試作上限 |
+| [批量調整](examples/tuning/contract.json) | 產生不同參數，跨專案借用首輪建議 | 換資料就重新量測批次與容量 |
 
 ## 實際試跑
 
@@ -102,6 +106,54 @@ python3 "$TOOL" advise "$LOCK" --expect-lock "$ID"
 看最後的 `metrics` 核對原始值與最佳候選值，`benefit` 列出有紀錄的試作次數、通過次數、耗時與每次成功分攤的秒數。Token 和費用缺乏來源時顯示 `null`。示範中的失敗也會消耗次數。遇到阻塞或中斷，先查證原因，禁止盲目重跑。
 
 未設定 `learning` 的 v3.3 契約和進度可繼續使用。已鎖定的工作若要啟用試作，須先保留舊資料，核對歷史最佳，再經確認另建契約。只支援能以目標指標量測、自動驗收的單步工作。人工判讀或多步驟工作請用原有的 `tasks`、`check` 與 `status`。
+
+## 將試作經驗用在另一個專案
+
+**適合有重複工作、資料每次不同的情境。** 先讓 AI 在已核准的範圍內試參數。保留原始證據，另用 `distill` 把成功、拒絕與無收益次數整理成小型 JSON。新專案比對契約、腳本、判分檔與執行環境後，可選擇只在第一次試作參考這份摘要。新資料仍須實測。摘要不能改標準、授權、次數或已採用成果。
+
+[批量調整範例](examples/tuning/contract.json) 要把所有工作分成最多兩批，每批總量最多 12。程式依契約產生每批 1 到 5 件的五種設定，先試 5。超量時，改試較小值中的中間值 3。這個例子能示範經驗何時有幫助，以及何時會降低品質。
+
+| 測試資料 | 實測結果 |
+|---|---|
+| 六件工作，每件 4 單位 | 首次試 5 件超量，改成 3 件成功，用兩次建立經驗 |
+| 六件工作，3、4 單位交錯 | 從頭試需兩次，參考經驗一次通過。兩組成品指紋相同 |
+| 四件工作，每件 6 單位 | 參考經驗先試 3 件遭拒，下一次按本地結果改試 2 件成功 |
+| 五件工作，每件 2 單位 | 從頭試只需一批，參考經驗用了兩批。兩者都達標 |
+
+**達標不保證最佳。** 若少用一批也很重要，先把要求寫進停止條件。只想比較建議時，讀 `advise` 的 `next` 和 `policy.without_experience`，後者是未使用摘要時的首選，並未實跑。未指定摘要時預設只使用本地紀錄。
+
+### 在倉庫根目錄試一次
+
+以下用 Bash 建立兩個獨立暫存專案。範例從本次產生的輸出取得編號，正式工作須另外保管並核對可信來源提供的編號。
+
+```bash
+(
+set -eu
+TOOL=ai-self-evolution/scripts/avals.py
+JOB=examples/tuning
+WORK=$(mktemp -d)
+avals_demo_field() {
+  python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"
+}
+A="$WORK/a.json"
+B="$WORK/b.json"
+EXP="$WORK/experience.json"
+cp -R "$JOB/old" "$WORK/other"
+echo '[3,4,3,4,3,4]' > "$WORK/other/jobs.json"
+
+A_ID=$(python3 "$TOOL" lock "$JOB/contract.json" --baseline "$JOB/old" --out "$A" | avals_demo_field lock)
+python3 "$TOOL" step "$A" --expect-lock "$A_ID" --baseline "$JOB/old" --source "$JOB/old" --out "$WORK/a5" || test "$?" = 3
+python3 "$TOOL" step "$A" --expect-lock "$A_ID" --baseline "$JOB/old" --source "$JOB/old" --out "$WORK/a3"
+HASH=$(python3 "$TOOL" distill "$A" --expect-lock "$A_ID" --baseline "$JOB/old" --out "$EXP" | avals_demo_field sha256)
+
+B_ID=$(python3 "$TOOL" lock "$JOB/contract.json" --baseline "$WORK/other" --out "$B" | avals_demo_field lock)
+python3 "$TOOL" advise "$B" --expect-lock "$B_ID" --experience "$EXP" --expect-experience "$HASH"
+python3 "$TOOL" step "$B" --expect-lock "$B_ID" --baseline "$WORK/other" --source "$WORK/other" --out "$WORK/b3" --experience "$EXP" --expect-experience "$HASH"
+python3 "$TOOL" advise "$B" --expect-lock "$B_ID"
+)
+```
+
+最後應見 `used` 為 1、`stop` 為 `target_reached`、`batches` 從 6 降至 2，`overflow` 維持 0。這是第二個專案的試作次數，建立摘要另花兩次。細節見 [命令與格式](ai-self-evolution/references/format.md) 和 [可重現的對照測試](ai-self-evolution/scripts/test_transfer.py)。
 
 ## 如何驗證技能自身的改動
 

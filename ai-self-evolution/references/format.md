@@ -1,4 +1,4 @@
-# 契約、狀態與命令 · v3.4
+# 契約、狀態與命令 · v3.5
 
 範例可直接讀取 [程式](../../examples/code/contract.json)、[資料](../../examples/data/contract.json) 與 [文章](../../examples/article/contract.json)。以下命令以技能資料夾為起點，檔名代表你的工作檔。正式專案請在倉庫外保管工作資料。
 
@@ -142,3 +142,27 @@ python3 scripts/avals.py resolve locked.json --expect-lock "$ID" --pending "$PEN
 ```
 
 策略退出異常或逾時會回傳 blocked。即使沒有 pending，也須先查原因與副作用再決定是否繼續。策略與驗收輸出可能含私人資料，報告請另外保管。
+
+### 限定參數範圍
+
+[批量範例](../../examples/tuning/contract.json) 在 `learning` 加入兩個選填欄位。
+
+- `ranges` 用策略 ID 對應 `{"min":1,"max":5,"step":1}`。三者均為整數，絕對值至多 2147483647。步長為正、上下限包含在內且必須剛好走到上限，每組最多 32 個值。腳本後要有一個獨立的 `"{value}"` 引數。只替換該引數，其他參數與依賴保持鎖定。展開後的 ID 如 `batch@3`，名稱與命令都不得重複。
+- `inputs` 是本次必須保持原樣、但在另一專案可換資料的檔案相對路徑清單，例如 `["jobs.json"]`。逐檔鎖定，不填目錄、樣式、程式或判分依據。不可與 `protected` 或命令的 `files` 重疊。其他可修改資料仍由各專案自己的基準和驗收器判斷。
+
+範圍預設按數值由大到小展開。同一來源最近一次明確拒絕後，在該組未試過且較小的值中優先取中間值，偶數取較大者。`selection=lower_midpoint` 代表調整順序的依據。較大的未試值仍保留，適用於效果沒有隨數值單向變化的情況。每個實際試作仍佔一次預算。搜尋順序是啟發式規則，適合先試較大值的任務。
+
+### 蒸餾與跨專案首輪建議
+
+1. 在來源專案執行 `distill`，指定原始目錄與尚不存在的輸出檔。先核對鎖、基準、進度、報告指紋及版本順序，保留同環境 `step` 明確裁決的次數。一般 `check`、執行受阻、結果不明與環境已改變的紀錄不列入。沒有有效紀錄或中斷未查清時停止。
+2. 獨立保存輸出中的 `sha256`。摘要含格式、來源鎖編號、相容條件指紋、報告指紋清單的摘要及依策略指紋彙總的次數。無原始資料、腳本、路徑與日誌。指紋可核對檔案完整性，無法獨立證明提供者誠實或資料已匿名。只接受可信來源，原報告留在來源專案備查。
+3. 新專案鎖定自己的原始資料。使用同一份契約，包含目標、預算與策略順序。核對保護檔、策略、判分依賴與執行環境指紋。`inputs` 內容、一般可編輯資料、基準編號及本次工作編號不納入相容條件。鎖定編號必須不同。外部套件與未宣告依賴仍需另外核對。
+4. 將 `--experience` 和 `--expect-experience` 同時傳給 `advise` 或 `step`。只看建議不會保留設定，試作需要再帶同一對參數。格式、來源或指紋不合就停止，不扣試作次數。指定不相容摘要時先查原因，若決定只用本地紀錄，省略兩個參數即可。
+5. 僅當尚無任何驗收、試作或中斷紀錄時，按 `(成功次數 + 1) / (有效次數 + 2)` 由高到低排序。未試過為 1/2，同分維持原順序。這是排序分數，無法預測新專案的實際成功率。`external_counts` 與本地統計分開。`experience.applied` 表示是否套用排序，`policy.without_experience` 列原本的首選。實際試作會在 `trial.experience_sha256` 留下來源指紋。
+6. 後續只依本地證據選擇。外部經驗不會帶入最佳成品、目標達成、採用紀錄、停用策略或預算。再次蒸餾只統計本地實測，避免同一份經驗被反覆累加。
+
+```bash
+python3 scripts/avals.py distill source.json --expect-lock "$SOURCE_ID" --baseline old --out experience.json
+python3 scripts/avals.py advise other.json --expect-lock "$OTHER_ID" --experience experience.json --expect-experience "$HASH"
+python3 scripts/avals.py step other.json --expect-lock "$OTHER_ID" --experience experience.json --expect-experience "$HASH" --baseline other-old --source other-old --out other-trial
+```

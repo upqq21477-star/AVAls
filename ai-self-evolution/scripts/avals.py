@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""AVAls v3.4 通用驗收：程式自己跑測試、開檔核對、比較新舊版，不採信 AI 自己填的結果。
+"""AVAls v3.5 通用驗收：程式自己跑測試、開檔核對、比較新舊版，不採信 AI 自己填的結果。
 
   lock    鎖定契約（擁有者確認後做一次）
   check   驗收候選版
   advise  依同一環境的實測紀錄推薦方法與列出效益
   step    在新副本執行一個已鎖定的方法，再驗收
+  distill 蒸餾已核對的試作結果，供其他相容工作選擇起點
   resolve 登記人工查核過的中斷，保留已用次數
   status  讀取最近裁決與最佳候選
   adopt   登記已獲授權採用的最佳版本，不執行部署
@@ -78,12 +79,13 @@ def file_sha(path):
     return h.hexdigest()
 
 
-def read_json(path):
+def read_json(path, *, payload=None):
     def unique(pairs):
         need(len(pairs) == len({k for k, _ in pairs}), f"JSON 有重複的鍵：{path}")
         return dict(pairs)
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique)
+        data = Path(path).read_bytes() if payload is None else payload
+        return json.loads(data.decode("utf-8"), object_pairs_hook=unique)
     except (OSError, ValueError, RecursionError) as e:
         raise Problem(f"讀不到有效的 JSON：{path}（{e}）") from None
 
@@ -170,6 +172,38 @@ def valid_command(row, what):
          f"{what} 要在 files 列出負責判分的檔案，這些檔會被鎖住")
 
 
+def strategies(policy):
+    """Expand only explicitly authorized integer arguments. Never rewrite the lock."""
+    methods = items(policy, "strategies")
+    if "ranges" not in policy:
+        return methods
+    ranges = policy["ranges"]
+    need(isinstance(ranges, dict) and ranges and set(ranges) <= {m["id"] for m in methods},
+         "ranges 需要指定已授權的策略 ID")
+    variants = []
+    for method in methods:
+        name, cmd = method["id"], method["cmd"]
+        if name not in ranges:
+            need(not any("{value}" in x for x in cmd), "缺少策略參數範圍")
+            variants.append(method)
+            continue
+        spec = ranges[name]
+        need(isinstance(spec, dict) and set(spec) == {"min", "max", "step"}
+             and all(type(v) is int and abs(v) <= 2**31-1 for v in spec.values()),
+             "範圍必須提供整數 min、max、step")
+        lo, hi, step = spec["min"], spec["max"], spec["step"]
+        need(step > 0 and hi >= lo and (hi-lo) % step == 0 and (hi-lo)//step < 32,
+             "步長須為正、可抵達上限且每組最多 32 種")
+        need(cmd[2:].count("{value}") == 1 and sum(x.count("{value}") for x in cmd) == 1,
+             "參數只能取代腳本後一個完整的 {value} 引數")
+        for value in range(hi, lo-1, -step):
+            variants.append(dict(method, id=f"{name}@{value}",
+                                 cmd=[str(value) if x == "{value}" else x for x in cmd]))
+    need(len({m["id"] for m in variants}) == len(variants)
+         and not set(ranges).intersection(m["id"] for m in variants), "展開後的策略名稱衝突")
+    return variants
+
+
 def validate(c):
     need(isinstance(c, dict) and c.get("schema_version") == 5, "契約需遷移到 schema_version 5，重新確認並鎖定")
     unknown = set(c) - CONTRACT_KEYS
@@ -241,9 +275,13 @@ def validate(c):
          "沒有辦法證明進步：請加 fixes 測試、goal 指標或有檢查器的成品")
     if "learning" in c:
         policy = c["learning"]
-        need(isinstance(policy, dict) and set(policy) == {"strategies", "max_steps", "until"},
+        need(isinstance(policy, dict) and
+             set(policy) - {"ranges", "inputs"} == {"strategies", "max_steps", "until"},
              "learning 需要 strategies、max_steps、until")
         need(type(policy["max_steps"]) is int and policy["max_steps"] > 0, "max_steps 必須是正整數")
+        if "inputs" in policy:
+            names = texts(policy, "inputs", required=True)
+            need(len(names) == len(set(names)), "inputs 不可重複")
         methods = items(policy, "strategies")
         need(methods, "策略清單不能空白")
         goals = {m["id"]: m for m in metrics if m.get("role", "goal") == "goal"}
@@ -256,6 +294,7 @@ def validate(c):
             need(len(cmd) >= 2 and cmd[0] == "{python}" and cmd[1].endswith(".py")
                  and not cmd[1].startswith("-") and cmd[1] in method["files"],
                  "策略限明列於 files 的本地 Python 腳本")
+        methods = strategies(policy)
         need(len({tuple(m["cmd"]) for m in methods}) == len(methods), "策略命令不可重複")
         need(not plan and not any(o.get("checker") == "human" for o in outputs),
              "自動試作限單步且能自動驗收的契約，多步或人工工作請用 check")
@@ -264,7 +303,7 @@ def validate(c):
 
 def commands(contract):
     rows = items(contract, "tests") + items(contract, "metrics")
-    rows += items(contract.get("learning", {}), "strategies")
+    rows += strategies(contract.get("learning", {}))
     return rows + [o for o in items(contract, "outputs") if o.get("checker") == "command"]
 
 
@@ -284,11 +323,16 @@ def lock(contract, baseline):
         found = matches(files, [p])
         need(found, f"protected 找不到檔案：{p}")
         guarded |= found
-    for row in commands(contract):
+    checked_commands = commands(contract)
+    for row in checked_commands:
         for f in row["files"]:
             found = matches(files, [f])
             need(found, f"{row['id']} 的 files 找不到：{f}")
             guarded |= found
+    for f in contract.get("learning", {}).get("inputs", []):
+        need(f in files and f not in guarded and all(f not in row["cmd"][:2] for row in checked_commands),
+             "inputs 須是現有資料檔，不可與 protected 或命令執行檔及依賴重疊")
+        guarded.add(f)
     return {"contract": contract, "baseline": digest(files), "run_id": uuid.uuid4().hex,
             "guarded": {f: files[f] for f in sorted(guarded)}}
 
@@ -772,21 +816,24 @@ def record(book, result, detail, strategy, path, locked):
 
 # ---------- 已核准的策略試作 ----------
 
-def runtime_scope(locked):
+def portable_scope(locked):
     import learning
     import platform
-    return digest([digest(locked), sys.version, sys.executable, platform.system(),
+    # Input bytes are locked locally, but can differ between projects.
+    inputs = set(locked["contract"]["learning"].get("inputs", []))
+    guards = {k: v for k, v in locked["guarded"].items() if k not in inputs}
+    return digest([locked["contract"], guards, sys.version, sys.executable, platform.system(),
                    platform.machine(), file_sha(__file__), file_sha(learning.__file__),
                    {key: os.getenv(key) for key in locked["contract"].get("env_allow", [])}])
 
 
-def advice(path, book, locked):
-    from learning import rank
-    contract = locked["contract"]
-    policy = contract["learning"]
-    scope = runtime_scope(locked)
+def runtime_scope(locked):
+    return digest([digest(locked), portable_scope(locked)])
+
+
+def verified_history(path, book, scope):
     observations, trials, best = [], 0, None
-    previous, seen = book["baseline"], set()
+    previous, seen, trial_ids = book["baseline"], set(), set()
     for row in book["attempts"]:
         receipt = Path(str(path) + ".reports") / row["report"]
         need(receipt.parent == Path(str(path) + ".reports") and not receipt.is_symlink()
@@ -807,11 +854,73 @@ def advice(path, book, locked):
         trial = raw["trial"]
         need(trial["scope"] == row["scope"] and trial["source"] == row["against"] == raw["against"]
              and trial["strategy"] == row["strategy"], "策略或來源不符")
+        need(text(trial["id"]) and trial["id"] not in trial_ids, "試作編號重複或無效")
+        trial_ids.add(trial["id"])
         if row["scope"] == scope:
             observations.append(dict(row, decision="blocked" if raw.get("inconclusive")
                                      else row["decision"],
                                      failure=sorted(x.split("（")[0] for x in raw["reasons"])))
-    advice = rank(policy["strategies"], observations, book["best"], contract.get("max_same_failures", 2))
+    return observations, trials, best
+
+
+OUTCOMES = ("accept_candidate", "reject", "no_gain")
+
+
+def distill(a, locked, book, observations):
+    need("pending" not in book, "先處理中斷的試作")
+    need(digest(tree(a.baseline)) == locked["baseline"], "基準版本不符")
+    outside(a.out, a.baseline, "經驗檔")
+    outside(a.out, str(progress_path(a.locked))+".reports", "經驗檔")
+    methods = {m["id"]: digest(m) for m in strategies(locked["contract"]["learning"])}
+    counts, evidence = {}, []
+    for row in observations:
+        if row["decision"] in OUTCOMES:
+            key = methods[row["strategy"]]
+            counts.setdefault(key, dict.fromkeys(OUTCOMES, 0))[row["decision"]] += 1
+            evidence.append(row["report_sha256"])
+    need(evidence, "缺少本環境可驗證的試作結果")
+    data = dict(schema="avals-experience-1", source_lock=book["lock"],
+                scope=portable_scope(locked), counts=counts, evidence=digest(evidence))
+    payload = json.dumps(data, sort_keys=True, indent=2).encode()
+    with open(a.out, "xb") as f:
+        f.write(payload)
+    show({"sha256": sha(payload), "observations": len(evidence), "strategies": len(counts)})
+    return 0
+
+
+def read_experience(a, locked):
+    if a.experience is None and a.expect_experience is None:
+        return None
+    need(text(a.experience) and text(a.expect_experience), "需同時提供經驗檔與獨立保存的 SHA-256")
+    payload = Path(a.experience).read_bytes()
+    need(sha(payload) == a.expect_experience, "經驗檔指紋不符")
+    data = read_json(a.experience, payload=payload)
+    need(isinstance(data, dict) and set(data) == {"schema", "source_lock", "scope", "counts", "evidence"}
+         and data["schema"] == "avals-experience-1"
+         and all(re.fullmatch("[0-9a-f]{64}", data[k]) for k in ("source_lock", "evidence")),
+         "經驗格式錯誤")
+    need(data["source_lock"] != digest(locked), "同一工作直接讀取本地實測")
+    need(data["scope"] == portable_scope(locked), "經驗與契約、保護檔案或執行環境不符")
+    policy = locked["contract"]["learning"]
+    known = {digest(m): m["id"] for m in strategies(policy)}
+    counts = data["counts"]
+    need(isinstance(counts, dict) and counts and set(counts) <= set(known), "經驗含未知方法或缺少紀錄")
+    for row in counts.values():
+        need(isinstance(row, dict) and set(row) == set(OUTCOMES)
+             and all(type(n) is int and n >= 0 for n in row.values()) and sum(row.values()) > 0,
+             "經驗次數無效")
+    need(sum(sum(row.values()) for row in counts.values()) <= policy["max_steps"], "經驗超過試作上限")
+    return {known[key]: row for key, row in counts.items()}
+
+
+def advice(book, locked, scope, history, hints):
+    from learning import rank
+    contract = locked["contract"]
+    policy = contract["learning"]
+    observations, trials, best = history
+    cold = not book["attempts"] and not book.get("interruptions") and "pending" not in book
+    advice = rank(strategies(policy), observations, book["best"], contract.get("max_same_failures", 2),
+                  ranges=policy.get("ranges"), hints=hints if cold else None)
     costs = sum(r["seconds"] for r in observations)
     wins = sum(r["decision"] == "accept_candidate" for r in observations)
     used = trials + len(book.get("interruptions", [])) + int("pending" in book)
@@ -830,6 +939,8 @@ def advice(path, book, locked):
             "step_limit" if used >= policy["max_steps"] else "exhausted" if not advice["next"] else None)
     if stop:
         advice["next"] = None
+    if hints:
+        advice["experience"] = {"applied": cold and not stop}
     return dict(advice, stop=stop, scope=scope, source=book["best"], current=book["current"],
                 pending=book.get("pending"), used=used, remaining=policy["max_steps"]-used,
                 metrics=deltas, benefit={"observed_steps": len(observations), "wins": wins,
@@ -847,7 +958,14 @@ def learn(a, path, locked, book):
         write_json(path, book)
         show({"resolved": a.pending})
         return 0
-    plan = advice(path, book, locked)
+    scope = runtime_scope(locked)
+    history = verified_history(path, book, scope)
+    if a.action == "distill":
+        return distill(a, locked, book, history[0])
+    hints = read_experience(a, locked)
+    plan = advice(book, locked, scope, history, hints)
+    if hints:
+        plan["experience"]["sha256"] = a.expect_experience
     if a.action == "advise":
         show(plan)
         return 0
@@ -867,9 +985,11 @@ def learn(a, path, locked, book):
                 met.append((1 if m["better"] == "higher" else -1)*(v-until[m["id"]]) >= 0)
         need(not all(met), "基準已達停止值，無須試作")
     name = plan["next"]
-    method = next(r for r in c["learning"]["strategies"] if r["id"] == name)
+    method = next(r for r in strategies(c["learning"]) if r["id"] == name)
     trial = dict(id=uuid.uuid4().hex, strategy=name, source=source, scope=plan["scope"],
                  out=str(Path(a.out).resolve()))
+    if plan.get("experience", {}).get("applied"):
+        trial["experience_sha256"] = a.expect_experience
     book["pending"] = trial
     write_json(path, book)
     status, log = execute(method, a.source, c.get("env_allow", []), destination=a.out, expected=source)
@@ -925,7 +1045,7 @@ def session(a):
         if a.action == "status":
             show(preview(book, locked, path, a.candidate, a.state))
             return 0
-        if a.action in ("advise", "step", "resolve"):
+        if a.action in ("advise", "step", "resolve", "distill"):
             return learn(a, path, locked, book)
         need("pending" not in book, "上次試作中斷，先查核副作用")
         if a.action == "adopt":
@@ -1001,10 +1121,16 @@ def main(argv=None):
         p.add_argument("--candidate", required=name == "adopt")
         if name == "adopt":
             p.add_argument("--expected", required=True, help="上次讀到的 current 編號")
-    for name in ("advise", "step", "resolve"):
+    for name in ("advise", "step", "resolve", "distill"):
         p = sub.add_parser(name)
         p.add_argument("locked")
         p.add_argument("--expect-lock", required=True)
+        if name in ("advise", "step"):
+            p.add_argument("--experience")
+            p.add_argument("--expect-experience")
+        if name == "distill":
+            p.add_argument("--baseline", required=True)
+            p.add_argument("--out", required=True)
         if name == "step":
             p.add_argument("--baseline", required=True)
             p.add_argument("--source", required=True)
@@ -1038,7 +1164,7 @@ def main(argv=None):
             show({"lock": digest(locked), "guarded": list(locked["guarded"]),
                   "used_but_not_guarded": loose})
             return 0
-        if a.action in ("check", "status", "adopt", "advise", "step", "resolve"):
+        if a.action in ("check", "status", "adopt", "advise", "step", "resolve", "distill"):
             return session(a)
         if a.action == "tasks":
             state = read_json(a.state)
