@@ -349,11 +349,11 @@ v3.8 可讀取舊進度，舊鎖維持原保護範圍。程式指紋更動後，
 ---
 
 ## 廣告欄位：
+**本欄僅幫忙宣傳頻道。AVA - 凜**
 
 ### AVA - 凜
 
 [![AVA - 凜｜頻道廣告｜做遊戲、玩 AI，把想法變成作品。點圖前往 YouTube 頻道 @AvaLab](docs/ava-rin.webp)](https://www.youtube.com/@AvaLab)
 
-**本欄僅幫忙宣傳頻道。AVA - 凜 與 AVAls 的創作、開發無關。**
 
 [Instagram](https://www.instagram.com/rinchengg/)　·　[Twitch](https://www.twitch.tv/rinchengg)　·　[Facebook](https://www.facebook.com/RinChengg)　·　[YouTube](https://www.youtube.com/@AvaLab)
