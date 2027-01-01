@@ -1,4 +1,4 @@
-# 契約、狀態與命令 · v3.3
+# 契約、狀態與命令 · v3.4
 
 範例可直接讀取 [程式](../../examples/code/contract.json)、[資料](../../examples/data/contract.json) 與 [文章](../../examples/article/contract.json)。以下命令以技能資料夾為起點，檔名代表你的工作檔。正式專案請在倉庫外保管工作資料。
 
@@ -107,3 +107,38 @@ python3 scripts/avals.py adopt locked.json --expect-lock "$ID" --candidate new -
 每輪正常完成的裁決會寫入鎖定檔旁的進度與獨立報告。前置條件錯誤、鎖定衝突或中斷時，先讀 `status` 查明最後成功寫入的輪次。若進度遺失，從可信備份恢復，不可清空重來。多機協作要共用同一個寫入入口。本地檔案鎖不會同步多台裝置。
 
 `adopt` 只接受最後一輪通過或成功重驗的最佳候選，會核對實體檔案、報告與當時的任務狀態。實際採用權限、執行環境、付費和發布由宿主掌握。
+
+## 選用策略學習
+
+[可執行的契約](../../examples/learning/contract.json) 在 schema 5 加上 `learning` 物件。既有契約未啟用時，`advise` 和 `step` 會阻塞。自動試作適用於單步、無人工驗收、具數字目標的工作。
+
+- `strategies` 列出允許的方法，各有唯一的 `id`、不重複的 `cmd`、`files` 和選填的 `timeout`。命令以 `{python}` 和相對路徑的本地 .py 檔開始。腳本必須列在該方法的 files，連同實際依賴一起保護。請審核每個腳本、參數、外部操作和判分依據。檔名與雜湊無法限制腳本行為。
+- `max_steps` 是正整數，限制本次鎖定可執行的試作次數。拒絕、無收益、啟動後的阻塞和已登記中斷也佔用次數。讀取建議及一般 check 不計入。此上限無法控管外部費用、Token 或總耗時。
+- `until` 對每個 goal 指標設定數字停止值，方向沿用 better。若希望分輪改善，把最終值放在 until。指標內的 target 是每輪硬門檻，未達就拒絕。基準已達停止值時 step 會在試作前停止。初次 advise 僅讀歷史，尚未量測原始資料。
+
+```bash
+python3 scripts/avals.py advise locked.json --expect-lock "$ID"
+python3 scripts/avals.py step locked.json --expect-lock "$ID" --baseline old --source "$BEST_DIR" --out "$NEW_DIR"
+```
+
+首次 BEST_DIR 指向原始目錄。後續每次核對 advise 的 source，使用相符的最佳實體副本。NEW_DIR 必須尚未存在，上層已存在，位於所有來源及報告目錄之外。step 一次只嘗試一個方法，依一般四種裁決回傳。新副本可能未通過驗收。只有 accept_candidate 能變更最佳候選，採用仍需另行決定。
+
+### 推薦依據
+
+1. 每次重新核對報告、指紋和比較順序。只有 step 實跑的策略才用來推薦。普通 check 填寫的策略名稱無法增加試作勝次。
+2. 比照鎖定編號、Python 版本及路徑、平台與架構、驗收及策略選擇程式、env_allow 指定的環境變數。其他環境的紀錄列入 excluded_steps，消耗的次數仍保留。外部相依套件、系統服務和資料來源若有變動，須額外驗證，這些條件不會全部自動偵測。
+3. 相同來源已確定失敗或無收益的方法不重試。受阻、執行異常、驗收同時有失敗與未知項目時，暫不判定方法無效。不同候選在同一方法連續出現相同拒絕原因達 max_same_failures，暫停推薦該方法。
+4. 優先考慮最近一次有收益的方法，再考慮未試過及輸入改變後可重試的方法。同級按成功比例排序，平手依契約順序。耗時只供參考，不直接左右裁決。
+5. 當同一來源曾沿用上次成功方法卻失敗或無收益，而且改用另一方法確實改善，記為 switch_won。最近最多三次可追溯的轉換中，至少兩次 switch_won 且無 reuse_won，則本輪優先考慮其他可用方法。缺對照時記 unknown。這是可測試的預設規則，尚未證實為最佳門檻。
+
+### 效益與中斷
+
+metrics 記錄最近獲接受候選與當輪原始值的差，正負要配合方向判讀。benefit 僅統計同範圍且已寫入報告的試作，seconds 包含試作前的基準量測、策略與驗收執行時間，不含等待人工、讀取歷史、寫入報告及未完成的中斷。seconds_per_win 為總秒數除以成功次數。沒有成功紀錄時為 null。
+
+stop 出現 target_reached、step_limit、exhausted 或 interrupted 時不繼續施工。遇到 interrupted，先看 status 的 pending，核對輸出目錄、檔案及外部副作用。查明結果並確定可以恢復後，由操作者執行下列命令。這只保留註記並解除中斷，不會採用成品或退還次數。
+
+```bash
+python3 scripts/avals.py resolve locked.json --expect-lock "$ID" --pending "$PENDING_ID" --note "$VERIFIED_RESULT"
+```
+
+策略退出異常或逾時會回傳 blocked。即使沒有 pending，也須先查原因與副作用再決定是否繼續。策略與驗收輸出可能含私人資料，報告請另外保管。

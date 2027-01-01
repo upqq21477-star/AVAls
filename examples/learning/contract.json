@@ -1,0 +1,95 @@
+{
+  "schema_version": 5,
+  "goal": "降低重複列數並保持原始成員資料不變",
+  "done_when": {
+    "重複列減少": [
+      "重複列數"
+    ],
+    "保留所有原始成員與欄位": [
+      "成員一致",
+      "人數"
+    ]
+  },
+  "ask_owner": [
+    "刪除原始名單"
+  ],
+  "outputs": [
+    {
+      "id": "名單",
+      "path": "people.csv",
+      "checker": "text",
+      "contains": [
+        "name,phone"
+      ]
+    },
+    {
+      "id": "成員一致",
+      "path": "people.csv",
+      "checker": "csv_set",
+      "columns": [
+        "name",
+        "phone"
+      ]
+    }
+  ],
+  "metrics": [
+    {
+      "id": "重複列數",
+      "cmd": [
+        "{python}",
+        "judge/count.py",
+        "duplicates"
+      ],
+      "files": [
+        "judge"
+      ],
+      "better": "lower",
+      "min_gain": 1
+    },
+    {
+      "id": "人數",
+      "cmd": [
+        "{python}",
+        "judge/count.py",
+        "people"
+      ],
+      "files": [
+        "judge"
+      ],
+      "better": "higher",
+      "role": "guard"
+    }
+  ],
+  "learning": {
+    "max_steps": 4,
+    "until": {
+      "重複列數": 0
+    },
+    "strategies": [
+      {
+        "id": "drop-last",
+        "cmd": [
+          "{python}",
+          "clean.py",
+          "drop-last"
+        ],
+        "files": [
+          "clean.py"
+        ],
+        "timeout": 5
+      },
+      {
+        "id": "dedupe",
+        "cmd": [
+          "{python}",
+          "clean.py",
+          "dedupe"
+        ],
+        "files": [
+          "clean.py"
+        ],
+        "timeout": 5
+      }
+    ]
+  }
+}
