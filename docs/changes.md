@@ -1,5 +1,13 @@
 # 版本差異與遷移
 
+## v3.6.1 · 保護進度、逐檔核對、獨立驗收
+
+- **進度倒退**　[名單範例](../examples/learning/contract.json)試作兩次後換回最初工作包，v3.6 仍接受原鎖並顯示已用 0 次。新鎖從工作包外比對最新進度，舊包會被擋下。原工作仍為已用 2 次、剩餘 2 次，下一個方法為 `dedupe`。
+- **檔案消失**　在 [程式範例](../examples/code/contract.json)原版加入未列為保護項的 `legacy-feature.txt`，候選只修正價格。v3.6 接受少檔候選。新版在跑測試前退回。後續以歷史最佳的清冊比較，保留新加入的檔案。[申報和核准格式](../ai-self-evolution/references/format.md#checkpoint)。
+- **保留能力**　[新增 22 項測試](../ai-self-evolution/scripts/test_guard.py)。[驗收入口](../ai-self-evolution/scripts/guard.py)可由獨立操作者用 [v3.6 原版](https://github.com/upqq21477-star/AVAls/commit/e13f0533a21af6371acab99247a9b1717c294d6c)及原有 139 項測試驗收新引擎。舊測試與 `audit.py` 保持原樣。測試數與四項行為挑戰有重疊。
+- **交接**　沿用 schema 5。舊鎖可續用，無外部進度保護。若舊進度缺少最佳清冊，手工驗收新候選時附 `--best-source`。新版仍計算舊試作額度，因引擎指紋變更，舊版觀察值不參與新推薦，舊摘要也不能直接匯入。跨版本實測發現舊失敗方法會重新排到首位，現已加入重試前核對。未確認時不執行也不扣次數。禁止為取得額度而重開舊任務。
+- **範圍**　額外成本包括每次讀取核對歷史報告、保存最佳檔案清冊及分開保管核對檔。擁有者必須獨立保管核准和最新指紋。同一帳號若能覆寫所有資料，此版無法阻止同步回退。沒有修改 GitHub 設定。
+
 ## v3.6 · 檢查經驗帶來的改善與退步
 
 保留 v3.5 單次試作。新增選用的 [同來源對照](../ai-self-evolution/references/format.md)、[18 項行為與裁決測試](../ai-self-evolution/scripts/test_compare.py) 和 [三種方式對照程式](../examples/tuning/benchmark.py)。首選與替代方法各從同一份最佳副本開始。失敗、重試、耗時和額度可由兩組原始報告核對。實體成品只保留通過驗收且經選用的副本。

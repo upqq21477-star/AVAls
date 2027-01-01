@@ -4,7 +4,9 @@
 
 在名單去重範例中，第一種方法誤刪一位成員，AVAls 拒絕這版。換方法後，重複列從 **2 → 1 → 0**，三位成員都還在。[看這個範例](examples/learning/contract.json)
 
-**現行版 v3.6** · [AI 操作說明](ai-self-evolution/SKILL.md) · [跨對話交接](#handoff) · [下載 ZIP](https://github.com/upqq21477-star/AVAls/archive/refs/heads/main.zip) · [下期預告](#v37-preview)
+**v3.6.1** · [AI 操作說明](ai-self-evolution/SKILL.md) · [跨對話交接](#handoff) · [下載 main 版 ZIP](https://github.com/upqq21477-star/AVAls/archive/refs/heads/main.zip) · [下期預告](#v37-preview)
+
+**這次更新保護兩件事。** 新任務把最新進度另存一份指紋，工作包被換回舊版就暫停。候選少了上一個最佳版本的檔案，未經核准就退回。[設定與限制](ai-self-evolution/references/format.md#checkpoint)
 
 ## 把這段貼給 AI
 
@@ -19,7 +21,7 @@
 
 舊任務先核對進度，缺紀錄就停下查明。新任務先重現問題，
 列出驗收方法和一個必須被拒絕的反例，等我確認再鎖定。
-只改副本。回報前後差異、測試證據、保留版本和下一步。
+只改副本。逐檔申報增刪與修改，改名列出對照。回報測試證據、保留版本和下一步。
 沒有實跑就標未驗證。不付費、不刪原件、不代我採用或發布。
 ```
 
@@ -59,12 +61,14 @@ AI 把要求寫入專案自己的 `contract.json`，保留原件，另做一份�
 2. **驗收紀錄**　保留原始設定 `contract.json` 供查閱，續做時沿用鎖定檔。假設鎖定檔叫 `locked.json`，一起帶走 `locked.json.progress.json` 與已產生的 `locked.json.progress.json.reports/`。由擁有者另外保存鎖定編號，接手時獨立核對。
 3. **接手資訊**　技能版本、執行環境、最後裁決、失敗原因、剩餘預算、阻塞與下一步。多步工作附任務狀態、輸入及證據，人工驗收附核准紀錄。測試輸出若含私人資料，勿上傳到公開倉庫。
 
+**另行交接核對檔。** v3.6.1 新任務還需要最新的 `<鎖定編號>.json`。請由擁有者從執行環境的 `~/.local/state/avals/` 或自訂的 `AVALS_LEDGER_DIR` 分開保存與移交。用手機換對話前，先確認原執行環境會保留這份檔案。若環境會重置，先取回最新核對檔，勿把它放進工作包。舊鎖的 `status.checkpoint` 為 `null`，需另查最新進度。
+
 **請目前的 AI 整理交接包**
 
 ```text
 請依 https://github.com/upqq21477-star/AVAls 的 README
 交接清單，打包作品、驗收紀錄與接手資訊。
-保留相對路徑，只交給我。
+保留相對路徑，只交給我。最新進度核對檔請另外交給我保管。
 附一份交接摘要，寫出各版本的路徑、最後裁決及下一個動作。
 在新目錄解壓，用原編號和最佳副本執行 status。
 若無法測試，列出缺口並標未驗證。不要把密鑰放進包裡。
@@ -75,6 +79,7 @@ AI 把要求寫入專案自己的 `contract.json`，保留原件，另做一份�
 ```text
 請用 https://github.com/upqq21477-star/AVAls 接續附件中的工作。
 先讀 ai-self-evolution/SKILL.md。沿用原契約與我另給的鎖定編號。
+確認已掛載擁有者另存的最新核對檔，舊鎖先人工核實。
 用 status 核對目標、現行版、最佳副本、上輪裁決與未完成事項。
 若有中斷，先查副作用。若缺必要檔案或版本對不上，列出差異，
 暫停受影響的工作，不重新鎖定、不用舊成果覆蓋現行版。
@@ -288,6 +293,8 @@ python3 -B examples/tuning/benchmark.py
 
 ## 如何驗證技能自身的改動
 
+正式送審使用[外部驗收程式](ai-self-evolution/scripts/guard.py)。由驗收者從候選目錄外執行已審定的副本，指定可信原版、候選與施工者的差異申報。它會先比對檔案，再用原版測試與四項行為挑戰檢查候選引擎。原始輸出會留在 JSON 報告。缺少證據就暫停，通過也不自動合併。[查看重跑方式](ai-self-evolution/references/format.md#release-guard)
+
 保留一份已確認版本的 [獨立驗收程式](ai-self-evolution/scripts/audit.py)，用它測試待更新的 `avals.py` 和同目錄的 `learning.py`。自測時可以在倉庫根目錄執行下列命令。正式比對時將第一個路徑換成獨立保存的驗收程式，並核對其指紋。
 
 ```bash
@@ -315,7 +322,7 @@ python3 -B ai-self-evolution/scripts/audit.py --candidate ai-self-evolution/scri
 
 v3.2 的契約不能直接套用。請依 [遷移步驟](docs/changes.md) 對照舊設定，保留既有成果後重新驗收。
 
-v3.6 保留既有進度。因程式指紋更動，舊版試作紀錄不參與新版推薦。詳見[版本差異與遷移](docs/changes.md)。
+v3.6.1 可讀取舊進度，舊鎖維持原保護範圍。程式指紋更動後，舊試作仍計入額度，不參與新版排序。若即將重試舊環境曾拒絕的方法，先查核原因。詳見[版本差異與遷移](docs/changes.md)。
 
 <a id="v37-preview"></a>
 

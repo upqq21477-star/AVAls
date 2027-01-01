@@ -1,4 +1,4 @@
-# 契約、狀態與命令 · v3.6
+# 契約、狀態與命令 · v3.6.1
 
 範例可直接讀取 [程式](../../examples/code/contract.json)、[資料](../../examples/data/contract.json) 與 [文章](../../examples/article/contract.json)。以下命令以技能資料夾為起點，檔名代表你的工作檔。正式專案請在倉庫外保管工作資料。
 
@@ -15,6 +15,7 @@
 | `metrics` | 比較原始版、歷史最佳值與候選值 |
 | `plan`、`required_tasks` | 任務 ID 到直接依賴的對照表，以及本階段必須通過的任務清單 |
 | `max_same_failures` | 同一策略使用不同候選得到相同拒絕原因的上限，預設 2 |
+| `require_declared_diff` | 選填布林值。設為 `true` 時，每次 `check` 必須附 `--declared-diff`，未附即 `blocked`。自動 `step` 由程式直接記錄實際差異 |
 | `env_allow` | 除基本系統變數外准許傳給命令的變數名稱。不要提供金鑰 |
 
 三類檢查 ID 必須全域唯一。`done_when` 會查核是否存在對應檢查，不能判斷檢查是否完整代表目標。至少要有能提供進步證據的修復測試、目標指標、文字、JSON、雜湊或人工驗收。自訂命令與集合比對只作保護。
@@ -59,6 +60,46 @@
   "improved": ["讀起來通順"]
 }
 ```
+
+### 檔案變動與核准
+
+`check` 和成功產生副本的 `step` 都依路徑與內容指紋比較。`diff` 對照上一個最佳版本，首次對照原版。完整報告的 `from_baseline` 對照原版。略過 `.git`、`__pycache__`、`.DS_Store`，不檢查空目錄、檔案權限或語意。舊進度若缺少最佳清冊且已有改善，請給 `check` 加上 `--best-source 最佳副本`。程式會核對指紋。
+
+施工者在候選外提交 `diff.json`，三欄都需要，路徑依字串升序。用 `check ... --declared-diff diff.json` 對帳。多報、漏報或分類錯誤都退回。沒有啟用強制申報時，省略該選項只會生成實際清單，不會分析自然語言摘要。
+
+```json
+{"added":["new.txt"],"changed":["price.py"],"removed":["old.txt"]}
+```
+
+刪除或改名原則上退回。擁有者確認後，可在原 `--approvals` 檔加入 `removed` 對照表。鍵須完整等於本輪消失的檔名。純刪除填 `null`，改名或合併填候選中實際存在的路徑。程式只確認對照與三個編號，內容是否正確合併仍要測試。受保護檔案不能用此方式解禁。`step` 沒有刪除授權入口。
+
+```json
+{"lock":"鎖定編號","against":"最佳版本指紋","candidate":"候選指紋","approved":[],"removed":{"old.txt":"new.txt"}}
+```
+
+<a id="checkpoint"></a>
+
+### 工作包外的進度核對
+
+1. 在可信執行環境使用預設 `~/.local/state/avals/`，或在 `lock` 前指定 `AVALS_LEDGER_DIR` 為工作區外的持久絕對路徑。續做時使用相同紀錄，勿使用隨工作包還原的磁碟快照。
+2. 新鎖每次寫入進度，更新 `<鎖定編號>.json` 的 `lock`、`revision`、`progress`。`revision` 是寫入序號，包含試作預留、結算、中斷處理與採用。實際用量看 `advise.used`。每次讀取會驗證進度與歷史報告。另一份相同鎖的工作包若落後，將會被擋下。
+3. 換環境前停止所有寫入，將最新核對檔獨立保存。交接時由擁有者復原核對檔，再以原編號執行 `status`。核對檔遺失、過舊或不符，停止並找回可信的配對備份。不得用候選資料自行重建。
+4. 若出現 `locked.json.progress.json.next`，保留現場，勿直接刪除或重試。由可信操作者比對正式進度和 `.next`。以 `avals.digest(avals.read_json(路徑))` 比對外部 `progress`，同時核對鎖與序號。另存兩份檔案後，只恢復完全匹配者為正式進度，移開暫存檔，再執行 `status`。兩者都不符就停止。若有 `pending`，依中斷流程查明副作用。
+5. 舊鎖沒有外部紀錄，`status.checkpoint` 顯示 `null`。舊版已發生的回退無法追溯。此保護不涵蓋獨立的 `tasks/commit` 狀態檔。若有人能同步改動外部指紋與工作包，或自行換掉可信鎖定編號，仍無法保證歷史完整。請由獨立操作者控制寫入、核准及正式採用。
+
+<a id="release-guard"></a>
+
+### 獨立驗收 AVAls 本身
+
+驗收者使用已審核且位於候選外的 `guard.py`。基準用完整的可信 v3.6 或含相同驗收器的後續版本。兩個目錄不可互相包含。申報檔與輸出放在兩者之外。以下從技能目錄執行，路徑換成實際位置。
+
+```bash
+python3 -I -B /trusted/guard.py --baseline /trusted/AVAls --candidate /work/AVAls --declared-diff /review/diff.json > /review/result.json
+```
+
+- 先核對原版 `audit.py` 指紋、檔案存續、原有驗收與範例檔案及差異申報。移除檔案、變更既有測試及驗收程式等需另案審核。
+- 在暫存原版中只替換 `avals.py` 和 `learning.py`，實測四項能力，再執行原版測試，核對實跑 ID、跳過數與最低 139 項。另對候選完整執行 `python3 -B -m unittest discover -s scripts`，確認新增測試。若引擎新增依賴，需獨立審核驗收流程後才納入。
+- 成功退出碼 0 且 `decision=pass`，其他結果一律暫停。`audit` 和 `regression` 保存命令、退出碼、原始輸出，若執行中斷則證據不完整。它只檢查列入的能力，不會自動在 GitHub 上執行或強制權限。執行不可信程式需另行隔離。
 
 ## 多步驟任務
 
@@ -122,6 +163,12 @@ python3 scripts/avals.py step locked.json --expect-lock "$ID" --baseline old --s
 ```
 
 首次 BEST_DIR 指向原始目錄。後續每次核對 advise 的 source，使用相符的最佳實體副本。NEW_DIR 必須尚未存在，上層已存在，位於所有來源及報告目錄之外。step 預設一次嘗試一個方法，依一般四種裁決回傳。新副本可能未通過驗收。只有 accept_candidate 能變更最佳候選，採用仍需另行決定。
+
+### 換環境後的失敗紀錄
+
+若引擎或環境更動，舊觀察不參與排序。首選或對照方法在舊環境曾明確遭拒，且新環境還沒有該方法的有效結果，`advise.retry_review.failures` 會列出各自最近一次失敗原因和報告檔名。只有對照方法在列時，單次首選可照常執行。
+
+本輪要重試列出的方法時，先讀原報告，確認原因已處理且擁有者同意，再於 `step` 加上 `--reviewed-retry 本輪的retry_review.id`。未提供相符編號會在扣額度前停止。編號綁定進度、環境及當前選項，無法證明操作者身分。若不重試，仍可手工提交其他候選用 `check` 驗收。
 
 ### 推薦依據
 
