@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AVAls v3.7 通用驗收：程式自己跑測試、開檔核對、比較新舊版，不採信 AI 自己填的結果。
+"""AVAls v3.8 通用驗收：程式自己跑測試、開檔核對、比較新舊版，不採信 AI 自己填的結果。
 
   lock    鎖定契約（擁有者確認後做一次）
   check   驗收候選版
@@ -983,6 +983,7 @@ def verified_history(path, book, scope):
             if "comparison" in raw:
                 comparisons.append(raw["comparison"])
             observations.append(dict(row, measured={m["id"]: m for m in raw.get("metrics", [])},
+                                     automatic=raw.get("auto"), pair_id=trial.get("pair"),
                                      deferred=raw.get("deferred_strategy"), decision="blocked" if raw.get("inconclusive")
                                      else row["decision"],
                                      failure=sorted(x.split("（")[0] for x in raw["reasons"])))
@@ -1221,6 +1222,52 @@ def paired_step(a, path, locked, book, plan, started):
         return EXIT[results[final]["decision"]]
 
 
+def prior_evidence(a, locked, plan):
+    """A prior run can decline an optional experiment, never select a winner."""
+    need(a.prior_lock and text(a.expect_prior), "需同時提供舊鎖及獨立保存的舊鎖編號")
+    need(a.action == "advise" or a.auto, "舊對照僅供 advise 或 step --auto 使用")
+    prior = open_lock(a.prior_lock)
+    need("ledger" in prior and "ledger" in locked and digest(prior) == a.expect_prior
+         and a.expect_prior != a.expect_lock, "需提供另一個有外部進度核對的可信舊鎖")
+    path = progress_path(a.prior_lock)
+    need(not any(Path(str(path)+suffix).is_symlink() for suffix in ("", ".reports", ".next")),
+         "舊進度不可為捷徑")
+    # Read an immutable snapshot. A concurrent revision invalidates this read.
+    need(not ledger_file(prior).is_symlink(), "舊進度核對檔不可為捷徑")
+    book = read_book(path, prior)
+    need("pending" not in book and not book.get("interruptions"), "舊對照有中斷紀錄")
+    rows, _, _, comparisons = verified_history(path, book, runtime_scope(prior))
+    need(verify_checkpoint(path, prior) == book and open_lock(a.prior_lock) == prior,
+         "讀取期間舊進度變動")
+    proof = dict(lock=a.expect_prior, progress=digest(book), status="not_applicable")
+    if (prior["baseline"] != locked["baseline"] or prior["contract"] != locked["contract"]
+            or len(rows) != len(book["attempts"]) or len(comparisons) != 1):
+        return proof
+    pair = comparisons[0]
+    arms = [r for r in rows if r["pair_id"] == pair["id"]]
+    if (len(arms) != 2 or any(r["against"] != plan["source"] for r in arms)
+            or [r["strategy"] for r in arms] != [plan["next"], plan["auto"]["challenger"]]
+            or any((r["automatic"] or {}).get("action") != "compare" for r in arms)
+            or any(r["decision"] == "blocked" for r in arms)):
+        return proof
+    primary, other = arms
+    if pair["selected"] == other["strategy"] and pair["reason"] == "dominance":
+        status = "recheck_winner"
+    elif primary["decision"] == "accept_candidate" and pair["selected"] == primary["strategy"]:
+        if other["decision"] == "reject":
+            status = "rejected"
+        elif other["decision"] in ("no_gain", "not_selected") and pair["reason"] in (
+                "tie", "no_material_gain", "dominance", "only_one_passed"):
+            status = "no_benefit"
+        else:
+            return proof
+    else:
+        return proof
+    return dict(proof, status=status, pair=pair["id"], source=primary["against"],
+                primary=primary["strategy"], challenger=other["strategy"], reason=pair["reason"],
+                reports=[r["report_sha256"] for r in arms])
+
+
 def learn(a, path, locked, book):
     c = locked["contract"]
     need("learning" in c, "契約未授權自動試作，仍可使用一般驗收")
@@ -1248,6 +1295,12 @@ def learn(a, path, locked, book):
     plan["auto"] = decide(plan, history[0], c,
                           prior_pair=any("comparison" in row for row in book["attempts"]),
                           interrupted=bool(book.get("interruptions")))
+    if a.prior_lock is not None or a.expect_prior is not None:
+        proof = prior_evidence(a, locked, plan)
+        auto = plan["auto"]
+        auto["prior"] = proof
+        if auto["action"] == "compare" and proof["status"] in ("no_benefit", "rejected"):
+            auto.update(action="single", slots=1, reason="prior_" + proof["status"])
     if hints:
         plan["experience"]["sha256"] = a.expect_experience
     if a.action == "advise":
@@ -1439,6 +1492,8 @@ def main(argv=None):
         if name in ("advise", "step"):
             p.add_argument("--experience")
             p.add_argument("--expect-experience")
+            p.add_argument("--prior-lock", help="已核對的同條件舊任務鎖檔")
+            p.add_argument("--expect-prior", help="擁有者獨立保存的舊鎖編號")
         if name == "distill":
             p.add_argument("--baseline", required=True)
             p.add_argument("--out", required=True)

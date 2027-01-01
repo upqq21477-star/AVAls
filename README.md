@@ -4,9 +4,9 @@
 
 在名單去重範例中，第一種方法誤刪一位成員，AVAls 拒絕這版。換方法後，重複列從 **2 → 1 → 0**，三位成員都還在。[看這個範例](examples/learning/contract.json)
 
-**v3.7 候選版** · [AI 操作說明](ai-self-evolution/SKILL.md) · [跨對話交接](#handoff) · [下載候選版 ZIP](https://github.com/upqq21477-star/AVAls/archive/refs/heads/review/avals-v3.7.zip) · [下期預告](#v38-preview)
+**v3.8 候選版** · [AI 操作說明](ai-self-evolution/SKILL.md) · [跨對話交接](#handoff) · [下載候選版 ZIP](https://github.com/upqq21477-star/AVAls/archive/refs/heads/review/avals-v3.8.zip) · [下期預告](#v39-preview)
 
-**v3.7 可以選擇何時多試一個方法。** 例如只剩 3 次機會，照目前速度還要 5 次。啟用 `--auto` 後，AVAls 可拿其中 2 次試兩種方法，再保留較好的副本。備選沒幫助就少一次推進機會。預設仍一次試一種。[查看實測與代價](docs/changes.md#auto-results)
+**v3.8 能記住哪次比較白費了。** 同一份名單上，若上次試過的備選方法只打成平手，或誤刪了成員，這次可以把試作機會留給原方法。在兩組重跑範例中，五次額度結束時各少留一筆重複資料。第一次遇到仍有試錯成本。[看前後對照](docs/changes.md#repeat-results)
 
 **換版本，失敗紀錄跟著走。** 舊方法曾遭拒，接手的 AI 可以改試已核准的備選方法。連續兩次有機會對照卻沒試，系統會提醒。維護者可逐案檢查退步，再由擁有者獨立簽核。[查看驗收方式](ai-self-evolution/references/format.md#review362)
 
@@ -17,7 +17,7 @@
 把括號換成你的需求，附上檔案或 AI 有權讀取的專案網址。用手機也能開始。
 
 ```text
-請用 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.7
+請用 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.8
 先讀 README 和 ai-self-evolution/SKILL.md。
 
 我要改善〔作品或流程〕，問題是〔目前的錯誤〕。
@@ -70,7 +70,7 @@ AI 把要求寫入專案自己的 `contract.json`，保留原件，另做一份�
 **請目前的 AI 整理交接包**
 
 ```text
-請依 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.7 的 README
+請依 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.8 的 README
 交接清單，打包作品、驗收紀錄與接手資訊。
 保留相對路徑，只交給我。最新進度核對檔請另外交給我保管。
 附一份交接摘要，寫出各版本的路徑、最後裁決及下一個動作。
@@ -81,7 +81,7 @@ AI 把要求寫入專案自己的 `contract.json`，保留原件，另做一份�
 **交給下一個 AI 的題詞**
 
 ```text
-請用 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.7 接續附件中的工作。
+請用 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.8 接續附件中的工作。
 先讀 ai-self-evolution/SKILL.md。沿用原契約與我另給的鎖定編號。
 確認已掛載擁有者另存的最新核對檔，舊鎖先人工核實。
 用 status 核對目標、現行版、最佳副本、上輪裁決與未完成事項。
@@ -99,6 +99,8 @@ AI 把要求寫入專案自己的 `contract.json`，保留原件，另做一份�
 
 先讀 `advise.auto`。若要求在限額內盡量接近目標，沿用普通 `step`。若優先爭取達標，且接受一次探索落空的代價，可在這一輪用 `step --auto`。系統會重讀紀錄，決定單試或對照。它不會自行啟動下一輪。[判斷規則與命令](ai-self-evolution/references/format.md#auto37)
 
+**有相同任務的對照紀錄時**，可另外提供舊鎖、原始報告與獨立保存的編號。系統會核對條件，跳過已證實無益的自動對照。舊贏家仍要重測。接續同一任務請沿用原鎖，勿重開預算。[使用舊對照與修正預估](ai-self-evolution/references/format.md#prior38)
+
 ## 如何讀取裁決
 
 | 裁決 | 退出碼 | 下一步 |
@@ -114,7 +116,7 @@ AI 把要求寫入專案自己的 `contract.json`，保留原件，另做一份�
 
 **想先試用？** 把這句貼給能執行 Python 的 AI。
 
-> 請從 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.7 讀取 README，檢視並在隔離環境跑「實作一」的名單範例。只用範例資料，回報第一輪為何拒絕、後兩輪的重複列數，以及原件有沒有改變。
+> 請從 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.8 讀取 README，檢視並在隔離環境跑「實作一」的名單範例。只用範例資料，回報第一輪為何拒絕、後兩輪的重複列數，以及原件有沒有改變。
 
 手動試跑需要 Python 3.9 以上和 Bash。從倉庫根目錄執行下方範例。給 AI 使用時可直接讀取[操作規格](ai-self-evolution/references/format.md)，該文件中的命令從技能目錄開始。
 
@@ -301,7 +303,7 @@ python3 -B examples/tuning/benchmark.py
 
 ## 如何驗證技能自身的改動
 
-本版沿用 v3.6.2 的[版本驗收工具](ai-self-evolution/scripts/review.py)。先在獨立環境執行 `evaluate`，舊測試、逐案對照和跨版接手都通過時仍為 `awaiting_review`。只有可信驗收端執行 `verify` 核准才可交給人決定是否發布。這兩個指令使用[獨立退出碼](ai-self-evolution/references/format.md#review362)，不會變更 GitHub 權限。另依 [v3.7 驗收說明](ai-self-evolution/references/format.md#auto37) 核對 178 項原版測試與新增對照。
+本版沿用 v3.6.2 的[版本驗收工具](ai-self-evolution/scripts/review.py)。先在獨立環境執行 `evaluate`，舊測試、逐案對照和跨版接手都通過時仍為 `awaiting_review`。只有可信驗收端執行 `verify` 核准才可交給人決定是否發布。這兩個指令使用[獨立退出碼](ai-self-evolution/references/format.md#review362)，不會變更 GitHub 權限。另依 [v3.8 驗收說明](ai-self-evolution/references/format.md#prior38) 核對 193 項原版測試與新增對照。
 
 其中第一關使用[外部驗收程式](ai-self-evolution/scripts/guard.py)。由驗收者從候選目錄外執行已審定的副本，指定可信原版、候選與施工者的差異申報。它會先比對檔案，再用原版測試與四項行為挑戰檢查候選引擎。原始輸出會留在 JSON 報告。缺少證據就暫停，通過也不自動合併。[查看重跑方式](ai-self-evolution/references/format.md#release-guard)
 
@@ -332,25 +334,26 @@ python3 -B ai-self-evolution/scripts/audit.py --candidate ai-self-evolution/scri
 
 v3.2 的契約不能直接套用。請依 [遷移步驟](docs/changes.md) 對照舊設定，保留既有成果後重新驗收。
 
-v3.7 可讀取舊進度，舊鎖維持原保護範圍。程式指紋更動後，舊試作仍計入額度，不參與新版排序。若即將重試舊環境曾拒絕的方法，先查核原因。詳見[版本差異與遷移](docs/changes.md)。
+v3.8 可讀取舊進度，舊鎖維持原保護範圍。程式指紋更動後，舊試作仍計入額度，不參與新版排序。若即將重試舊環境曾拒絕的方法，先查核原因。詳見[版本差異與遷移](docs/changes.md)。
 
-<a id="v38-preview"></a>
+<a id="v39-preview"></a>
 
-## 下期預告｜v3.8 減少無效探索
+## 下期預告｜v3.9 首次探索的成本
 
-**規劃中，尚未發布。** 本次實測中，平手或不合格的備選都讓最終名單多留一筆重複資料。下一步優先研究怎樣在對照前辨識這類風險。
+**規劃中，尚未發布。** 第一次遇到陌生方法，沒有舊對照可查。下一步會用沒參與調整的案例，檢查三件事。
 
-| 改善方向 | 下一版要驗證的問題 |
-|---|---|
-| 自主探索決策 | 哪些任務值得冒一次試作落空的風險？ |
-| 經驗可信度 | 新舊輸入差異多大時，沿用經驗會失準？ |
-| 經驗淘汰與修正 | 固定六個來源的觀察範圍，在不同任務是否合適？ |
-| 效益預估 | 過去預估與實際剩餘次數差多少？能否降低誤差？ |
+- 只剩少量額度時，預留一次推進機會能否減少損失？
+- 舊資料換了一部分，哪些經驗仍可用，哪些應重新驗證？
+- 比較修正前後的預估誤差，同時公開達標率與未完成量。
 
 ---
 
-## 創作者廣告｜Ava - 凜
+## 廣告欄位：
 
-[![Ava - 凜｜做遊戲、玩 AI，把想法變成作品。點圖前往 YouTube 頻道 @AvaLab](docs/ava-rin.webp)](https://www.youtube.com/@AvaLab)
+### AVA - 凜
+
+[![AVA - 凜｜頻道廣告｜做遊戲、玩 AI，把想法變成作品。點圖前往 YouTube 頻道 @AvaLab](docs/ava-rin.webp)](https://www.youtube.com/@AvaLab)
+
+**本欄僅幫忙宣傳頻道。AVA - 凜 與 AVAls 的創作、開發無關。**
 
 [Instagram](https://www.instagram.com/rinchengg/)　·　[Twitch](https://www.twitch.tv/rinchengg)　·　[Facebook](https://www.facebook.com/RinChengg)　·　[YouTube](https://www.youtube.com/@AvaLab)

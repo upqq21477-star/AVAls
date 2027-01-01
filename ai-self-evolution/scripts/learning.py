@@ -160,6 +160,43 @@ def recent_evidence(rows):
     return counts
 
 
+def calibrate(rows, name, goal, sign, base):
+    """Use signed one-step errors from up to three recent distinct sources."""
+    from fractions import Fraction
+    from math import isfinite
+    errors, sources = [], set()
+    for row in reversed(rows):
+        if row["against"] in sources:
+            continue
+        sources.add(row["against"])
+        if len(sources) > 6:
+            break
+        auto = row.get("automatic") or {}
+        forecast = auto.get("forecast") or {}
+        if (row["strategy"] != name or auto.get("primary") != name or row.get("pair_id")
+                or auto.get("action") != "single" or forecast.get("goal") != goal
+                or row["decision"] not in ("accept_candidate", "no_gain", "reject")):
+            continue
+        estimate = forecast.get("base_gain")
+        if type(estimate) not in (int, float) or not isfinite(estimate) or estimate <= 0:
+            continue
+        actual = 0
+        if row["decision"] == "accept_candidate":
+            data = row["measured"].get(goal, {})
+            if any(type(data.get(k)) not in (int, float) or not isfinite(data[k])
+                   for k in ("best", "new")):
+                continue
+            actual = sign * (Fraction(str(data["new"])) - Fraction(str(data["best"])))
+        errors.append(actual - Fraction(str(estimate)))
+        if len(errors) == 3:
+            break
+    bias = sum(errors) / len(errors) if errors else None
+    # Keep the original estimate for a lone surprise, alternating misses or a reset to zero.
+    consistent = len(errors) >= 2 and (min(errors) > 0 or max(errors) < 0)
+    correction = max(-base/2, min(base/2, bias)) if consistent else 0
+    return base + correction, bias, len(errors)
+
+
 def decide(plan, rows, contract, *, prior_pair, interrupted):
     """Plan at most one additional arm. Unknown gain of an untried arm stays unknown."""
     from fractions import Fraction
@@ -214,11 +251,13 @@ def decide(plan, rows, contract, *, prior_pair, interrupted):
     evidence = stats[name]
     pace = (gains[0] + 2*gains[1]) / 3
     weight = Fraction(evidence["win_weight"], evidence["weight"])
-    effective = pace * weight
+    base = pace * weight
+    effective, bias, samples = calibrate(rows, name, key, sign, base)
     guarded_pace = max(min(gains), max(gains)*weight)
     slots = plan["remaining"]
     # Two trials on the same input can only advance the work by one selected result.
-    forecast = dict(goal=key, remaining_gap=gap, gain_per_win=pace, gain_per_trial=effective,
+    forecast = dict(goal=key, base_gain=base, mean_error=bias, samples=samples,
+                    remaining_gap=gap, gain_per_win=pace, gain_per_trial=effective,
                     required_gain_per_selected_step=gap/(slots-1))
     try:
         values = {k: float(v) if isinstance(v, Fraction) else v for k, v in forecast.items()}
@@ -232,4 +271,12 @@ def decide(plan, rows, contract, *, prior_pair, interrupted):
         return finish("on_track")
     if gap <= guarded_pace * slots:
         return finish("recent_pace_still_feasible")
+    # Declining the one automatic experiment also spends that opportunity.
+    # Do not turn it into a fresh experiment on the very next step.
+    for row in reversed(rows):
+        previous = row.get("automatic") or {}
+        if (previous.get("reason") in ("prior_rejected", "prior_no_benefit")
+                and previous.get("primary") == name and previous.get("challenger") == result["challenger"]):
+            result["declined_pair"] = previous["prior"]["pair"]
+            return finish("exploration_declined")
     return finish("projected_shortfall", "compare")

@@ -1,4 +1,4 @@
-# 契約、狀態與命令 · v3.7
+# 契約、狀態與命令 · v3.8
 
 範例可直接讀取 [程式](../../examples/code/contract.json)、[資料](../../examples/data/contract.json) 與 [文章](../../examples/article/contract.json)。以下命令以技能資料夾為起點，檔名代表你的工作檔。正式專案請在倉庫外保管工作資料。
 
@@ -292,3 +292,39 @@ python3 -B ai-self-evolution/scripts/avals.py step "$LOCK" --expect-lock "$ID" -
 ### 版本驗收
 
 沿用上節的外部簽核程序。本次基準改為完整 v3.6.2 `861e8f12a3d380ffeffcc9622a7bc6fa415b20d0`。外部驗收者核對 `runs.guard.stdout` 中實跑的 178 項原版測試，另跑全套新版測試與[四組自動決策對照](../../benchmarks/auto.py)。外部驗收器保留原有最低數量門檻，新增對照與全套測試須另行審閱。自動決策的風險案例未獲接受前，不設為預設。
+
+<a id="prior38"></a>
+
+## v3.8 舊對照與預估修正
+
+### 何時使用
+
+接續原工作只用原鎖。以下選項用於**另經授權的獨立重跑**，例如相同輸入、相同工具的一次重現實驗。先由可信端取得舊鎖、相鄰的進度與報告資料夾、外部核對檔，並從獨立紀錄取得舊鎖編號。兩個鎖的外部核對檔須能在同一個 `AVALS_LEDGER_DIR` 讀取。舊鎖與施工目錄分開保存。切勿讓施工者同時管理核對檔。
+
+在上節變數之外，將 `PRIOR` 設為舊鎖檔路徑，`PRIOR_ID` 設為獨立保存的舊編號。第一行只預覽。僅當本輪已授權自動對照且裁決允許時才執行第二行。
+
+```bash
+python3 -B ai-self-evolution/scripts/avals.py advise "$LOCK" --expect-lock "$ID" --prior-lock "$PRIOR" --expect-prior "$PRIOR_ID"
+python3 -B ai-self-evolution/scripts/avals.py step "$LOCK" --expect-lock "$ID" --baseline "$BASE" --source "$BEST" --out "$OUT" --auto --prior-lock "$PRIOR" --expect-prior "$PRIOR_ID"
+```
+
+- 兩個參數須成對提供。自我引用、舊鎖缺外部核對、編號錯、紀錄損壞或有中斷時，在預扣額度前停止。外部檔案若能連同報告一起被改寫，這項核對無法保證真實性。
+- 只考慮基準、契約和對照來源指紋相同的工作。舊試作須均符合當前執行指紋，包括引擎、Python、平台及契約指定環境變數。僅用一組完整自動對照，兩個方法順序也要相同。舊版引擎、手動對照、資料改變、無可比來源或多組對照會得到 `auto.prior.status=not_applicable`，依本輪原規則決策。指紋未涵蓋所有外部依賴。
+- 只有本輪原先判為 `compare` 才能縮成單試。舊備選被拒為 `rejected`，平手、無實質增益或落敗為 `no_benefit`。主方法須已通過。兩者有取捨時不套用。舊備選明確勝出為 `recheck_winner`，仍須重測。
+- 真正執行縮減才會留下舊進度指紋、報告指紋與對照編號。此鎖相同環境、同一對方法的自動探索機會視為已放棄，避免下一輪補扣。這項決定不會傳到下一個鎖。另行授權的手動對照仍依原門檻執行。
+
+### 預估如何修正
+
+沿用 v3.7 的速度和勝率，記為 `base_gain`。在目前執行條件最近六個不同來源中，最多取三次同方法、同目標、留有基礎預估的自動單試。以實際保留的進度減去當時的基礎預估，取平均得到 `mean_error`。被拒與無改善算零進度，排除對照、未定、阻塞與缺測。樣本數見 `samples`。無樣本時誤差為空，不修正。
+
+至少兩筆誤差同向，且取樣內沒有零值或反向誤差才啟用修正。其餘保留原估值。修正量限制在原估值的正負一半，得到 `gain_per_trial` 後重算 `estimated_trials`。第二道 `guarded_trials` 仍沿用未校正的速度。六個來源、三筆與一半都是設計值。尚無證據顯示能普遍降低預測誤差。
+
+### 候選驗收
+
+固定 v3.7 基準 `8abca82ba17fd5051c04cfe8ba6ee03283f35d91`，沿用外部驗收程序，逐一比對原有 193 項測試。另跑全套候選測試與[獨立重跑範例](../../benchmarks/calibration.py)。從兩個乾淨目錄的上一層執行，將路徑替換為實際名稱。
+
+```bash
+python3 -I -B final38/benchmarks/calibration.py --baseline final37 --candidate final38
+```
+
+比較首次與重跑的已用次數、剩餘重複筆數、成員集合與原檔。未經外部簽核及擁有者採用，維持候選。
