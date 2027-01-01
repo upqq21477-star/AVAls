@@ -135,3 +135,101 @@ def compare(primary, other, metrics):
     if not gains:
         return 0, "tie" if not any(differences) else "no_material_gain"
     return int(gains[0] > 0), "dominance"
+
+
+def recent_evidence(rows):
+    """Six most recent distinct inputs. A paired comparison has one age for both arms."""
+    ages, counts = {}, {}
+    for row in reversed(rows):
+        outcome = row["decision"]
+        if outcome not in ("accept_candidate", "reject", "no_gain"):
+            continue
+        source = row["against"]
+        age = ages.setdefault(source, len(ages))
+        if age >= 6:
+            break
+        weight = (4, 4, 2, 2, 1, 1)[age]
+        item = counts.setdefault(row["strategy"], dict(wins=0, rejects=0, no_gain=0,
+                                                        weight=0, win_weight=0))
+        item[{"accept_candidate": "wins", "reject": "rejects", "no_gain": "no_gain"}[outcome]] += 1
+        item["weight"] += weight
+        if outcome == "accept_candidate":
+            item["win_weight"] += weight
+    for item in counts.values():
+        item["weighted_win_rate"] = round(item["win_weight"] / item["weight"], 4)
+    return counts
+
+
+def decide(plan, rows, contract, *, prior_pair, interrupted):
+    """Plan at most one additional arm. Unknown gain of an untried arm stays unknown."""
+    from fractions import Fraction
+    from math import ceil, isfinite
+
+    name = plan["next"]
+    stats = recent_evidence(rows)
+    result = dict(action="single", slots=1, primary=name, challenger=None, evidence=stats,
+                  forecast=None, challenger_gain=None, remaining=plan["remaining"])
+
+    def finish(reason, action="single"):
+        return dict(result, reason=reason, action=action, slots={"stop": 0, "review": 0,
+                                                              "single": 1, "compare": 2}[action])
+
+    if plan["stop"]:
+        return finish(plan["stop"], "stop")
+    if name in (plan["retry_review"] or {}).get("failures", {}):
+        return finish("retry_requires_review", "review")
+    if interrupted:
+        return finish("interruption_history")
+    if prior_pair:
+        return finish("comparison_already_used")
+    targets = contract["learning"]["until"]
+    if len(targets) != 1:
+        return finish("multiple_goals")
+    if plan["remaining"] < 2:
+        return finish("one_slot")
+    opportunity = plan["exploration"]
+    if not opportunity or not opportunity["suggest_compare"]:
+        return finish("no_confirmed_opportunity")
+    result["challenger"] = opportunity["strategy"]
+    # No mixing in manual changes, old runtime results or imported summary counts.
+    last = rows[-2:]
+    if (len(last) < 2 or last[0]["candidate"] != last[1]["against"]
+            or last[1]["candidate"] != plan["source"] or last[0]["against"] == last[1]["against"]
+            or any(r["strategy"] != name or r["decision"] != "accept_candidate"
+                   or r["deferred"] != result["challenger"] for r in last)):
+        return finish("discontinuous_history")
+    key, target = next(iter(targets.items()))
+    spec = next(m for m in contract["metrics"] if m["id"] == key)
+    sign = 1 if spec["better"] == "higher" else -1
+    metrics = [r["measured"].get(key) for r in last]
+    if any(not m or any(type(m.get(k)) not in (int, float) or not isfinite(m[k])
+                        for k in ("best", "new")) for m in metrics):
+        return finish("missing_measurement")
+    if metrics[0]["new"] != metrics[1]["best"]:
+        return finish("inconsistent_measurement")
+    gains = [sign * (Fraction(str(m["new"])) - Fraction(str(m["best"]))) for m in metrics]
+    gap = sign * (Fraction(str(target)) - Fraction(str(metrics[1]["new"])))
+    if gap <= 0 or min(gains) <= 0:
+        return finish("no_positive_trend")
+    evidence = stats[name]
+    pace = (gains[0] + 2*gains[1]) / 3
+    weight = Fraction(evidence["win_weight"], evidence["weight"])
+    effective = pace * weight
+    guarded_pace = max(min(gains), max(gains)*weight)
+    slots = plan["remaining"]
+    # Two trials on the same input can only advance the work by one selected result.
+    forecast = dict(goal=key, remaining_gap=gap, gain_per_win=pace, gain_per_trial=effective,
+                    required_gain_per_selected_step=gap/(slots-1))
+    try:
+        values = {k: float(v) if isinstance(v, Fraction) else v for k, v in forecast.items()}
+    except OverflowError:
+        return finish("unrepresentable_estimate")
+    if values["gain_per_trial"] <= 0:
+        return finish("unrepresentable_estimate")
+    result["forecast"] = dict(values, estimated_trials=ceil(gap/effective),
+                              guarded_trials=ceil(gap/guarded_pace), extra_trial_cost=1)
+    if gap <= effective * slots:
+        return finish("on_track")
+    if gap <= guarded_pace * slots:
+        return finish("recent_pace_still_feasible")
+    return finish("projected_shortfall", "compare")

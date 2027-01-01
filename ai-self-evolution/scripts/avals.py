@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AVAls v3.6.2 通用驗收：程式自己跑測試、開檔核對、比較新舊版，不採信 AI 自己填的結果。
+"""AVAls v3.7 通用驗收：程式自己跑測試、開檔核對、比較新舊版，不採信 AI 自己填的結果。
 
   lock    鎖定契約（擁有者確認後做一次）
   check   驗收候選版
@@ -982,7 +982,8 @@ def verified_history(path, book, scope):
         if row["scope"] == scope:
             if "comparison" in raw:
                 comparisons.append(raw["comparison"])
-            observations.append(dict(row, deferred=raw.get("deferred_strategy"), decision="blocked" if raw.get("inconclusive")
+            observations.append(dict(row, measured={m["id"]: m for m in raw.get("metrics", [])},
+                                     deferred=raw.get("deferred_strategy"), decision="blocked" if raw.get("inconclusive")
                                      else row["decision"],
                                      failure=sorted(x.split("（")[0] for x in raw["reasons"])))
             if "comparison" in raw and trial["position"] == 0 and len(raw["comparison"]["arms"]) == 2:
@@ -1131,6 +1132,8 @@ def run_method(a, locked, book, plan, name, dest):
                       candidate=None)
         detail = dict(tests=[], metrics=[], outputs=[])
     result.update(against=source, strategy=name, test_cases=sum(t["cases"] for t in detail["tests"]))
+    if a.auto:
+        result["auto"] = plan["auto"]
     if a.reviewed_retry and name in plan["retry_review"]["failures"]:
         detail["reviewed_retry"] = plan["retry_review"]
     detail.update(strategy_log=log, strategy_status=status, selection=plan["choices"], policy=plan["policy"])
@@ -1233,7 +1236,7 @@ def learn(a, path, locked, book):
     if a.action == "distill":
         return distill(a, locked, book, history[0])
     hints = read_experience(a, locked)
-    from learning import alternative
+    from learning import alternative, decide
     plan = advice(book, locked, scope, history, hints)
     plan["alternative"] = alternative(plan)
     plan["retry_review"] = retry_review(book, plan, history[0])
@@ -1242,12 +1245,19 @@ def learn(a, path, locked, book):
     alt = plan["alternative"]
     plan["retry_alternative"] = (alt["strategy"] if plan["next"] in failed and alt
                                  and alt["kind"] == "explore" and alt["strategy"] not in failed else None)
+    plan["auto"] = decide(plan, history[0], c,
+                          prior_pair=any("comparison" in row for row in book["attempts"]),
+                          interrupted=bool(book.get("interruptions")))
     if hints:
         plan["experience"]["sha256"] = a.expect_experience
     if a.action == "advise":
         show(plan)
         return 0
     need(not plan["stop"], f"停止試作 {plan['stop']}")
+    if a.auto:
+        need(not (a.compare or a.reviewed_retry or a.use_alternative), "自動決策不可與手動選擇或重試確認並用")
+        need(plan["auto"]["action"] != "review", "先核對 advise.retry_review，自動決策不代為核准")
+        a.compare = plan["auto"]["action"] == "compare"
     if a.compare:
         need(plan["alternative"], "對照需要兩次剩餘額度與另一個可試方法")
     review = plan["retry_review"]
@@ -1436,6 +1446,7 @@ def main(argv=None):
             mode = p.add_mutually_exclusive_group()
             mode.add_argument("--use-alternative", action="store_true", help="改試未遭拒的備選策略")
             mode.add_argument("--reviewed-retry", help="確認先前失敗原因後提供本輪 retry_review.id")
+            p.add_argument("--auto", action="store_true", help="授權本輪依進度選擇單試或對照，最多兩次")
             p.add_argument("--compare", action="store_true", help="同一來源試兩個方法，佔兩次額度")
             p.add_argument("--baseline", required=True)
             p.add_argument("--source", required=True)

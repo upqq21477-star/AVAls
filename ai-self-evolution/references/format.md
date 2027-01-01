@@ -1,4 +1,4 @@
-# 契約、狀態與命令 · v3.6.2
+# 契約、狀態與命令 · v3.7
 
 範例可直接讀取 [程式](../../examples/code/contract.json)、[資料](../../examples/data/contract.json) 與 [文章](../../examples/article/contract.json)。以下命令以技能資料夾為起點，檔名代表你的工作檔。正式專案請在倉庫外保管工作資料。
 
@@ -265,3 +265,30 @@ python3 -I -B /trusted/review.py verify --baseline /review/v361 --candidate /rev
 4. 只有驗簽端 `approved` 且退出碼 `0` 才代表這份報告與兩棵目錄通過簽核。驗簽只讀檔並呼叫 `/usr/bin/ssh-keygen`，不執行候選。簽章綁定報告原文、版本內容和驗收器指紋，不含分支名稱、有效期或撤銷清單。發布前核對仍是同一版。舊版與候選同帳號可改寫可信端時，此隔離無效。
 
 這是離線流程，不會自動限制 `adopt` 或 GitHub 推送。未設定強制檢查的主線仍需另外管理。簽章只能證明誰簽了該份報告，不能代替可信的執行環境。[OpenSSH 指令說明](https://man.openbsd.org/ssh-keygen) · [GitHub 分支保護](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
+
+<a id="auto37"></a>
+
+## v3.7 依進度選擇試作方式
+
+原有 schema 5、`step`、`--compare` 和 `--use-alternative` 繼續適用。程式指紋改變時，舊試作照計額度，失敗仍須審查。新環境不沿用舊速度。跨專案摘要只用於原有首次排序。
+
+從倉庫根目錄執行。先填入已核對的鎖檔、鎖定編號、原版與最佳副本路徑。`OUT` 要用新的目錄名稱。
+
+```bash
+python3 -B ai-self-evolution/scripts/avals.py advise "$LOCK" --expect-lock "$ID"
+python3 -B ai-self-evolution/scripts/avals.py step "$LOCK" --expect-lock "$ID" --baseline "$BASE" --source "$BEST" --out "$OUT" --auto
+```
+
+第二行只在已同意本輪最多消耗兩次且接受部分成果風險時執行。勿同時傳入 `--compare`、`--use-alternative` 或 `--reviewed-retry`。每次都依當前紀錄重算。`auto.action` 可為 `single`、`compare`、`review` 或 `stop`。`slots` 是本輪最多需要的試作次數，實際消耗查 `used` 差額。`step --auto` 會把預測和理由留在報告。
+
+### 判斷規則
+
+1. 原停止與重試審查優先。只在單一目標、至少剩兩次、同一鎖尚無對照紀錄或已登記的中斷、最近兩次同一方法連續改善不同來源，且同一合格備選兩次都未試時估算。前後成品、指標與最佳來源必須連續。其餘沿用單試或停止。
+2. `auto.evidence` 只讀同一執行條件、已核對的試作原始報告。按不同輸入由新到舊給 4、4、2、2、1、1 的權重，超出六個的仍保留原始紀錄。對照同一來源同權。採為候選算成功，拒絕和無改善計入分母。阻塞、證據未定及對照通過卻未獲選都不計。加權勝率是觀察值，沒有統計信賴區間。此衰減僅適用自動對照，原排序及拒絕保護不變。
+3. `forecast` 將最近兩次改善量按舊 1、新 2 加權平均，再乘加權勝率，得到每次預估改善量。剩餘差距除以該值向上取整為 `estimated_trials`。第二個估算 `guarded_trials` 以「兩次中較慢的速度」與「較快的速度乘勝率」取較大者換算。任一估算仍能在剩餘次數內完成就沿用單試。兩者都超額才對照。
+4. 兩次對照從同一份副本出發，最多只推進一輪。`required_gain_per_selected_step` 是剩餘差距除以剩餘次數減一後的值。`challenger_gain` 為 `null`，表示未試過的備選收益未知。只估算試作次數，不換算成金額、時間或 Token。
+5. 一個鎖最多自動發起一次對照。先前有手動對照或已登記中斷也不自動加試。對照沿用成品、保護項與逐指標裁決。兩種方法都不合格時維持舊成果，不會自動採用或發布。
+
+### 版本驗收
+
+沿用上節的外部簽核程序。本次基準改為完整 v3.6.2 `861e8f12a3d380ffeffcc9622a7bc6fa415b20d0`。外部驗收者核對 `runs.guard.stdout` 中實跑的 178 項原版測試，另跑全套新版測試與[四組自動決策對照](../../benchmarks/auto.py)。外部驗收器保留原有最低數量門檻，新增對照與全套測試須另行審閱。自動決策的風險案例未獲接受前，不設為預設。
