@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AVAls v3.6.1 通用驗收：程式自己跑測試、開檔核對、比較新舊版，不採信 AI 自己填的結果。
+"""AVAls v3.6.2 通用驗收：程式自己跑測試、開檔核對、比較新舊版，不採信 AI 自己填的結果。
 
   lock    鎖定契約（擁有者確認後做一次）
   check   驗收候選版
@@ -982,7 +982,7 @@ def verified_history(path, book, scope):
         if row["scope"] == scope:
             if "comparison" in raw:
                 comparisons.append(raw["comparison"])
-            observations.append(dict(row, decision="blocked" if raw.get("inconclusive")
+            observations.append(dict(row, deferred=raw.get("deferred_strategy"), decision="blocked" if raw.get("inconclusive")
                                      else row["decision"],
                                      failure=sorted(x.split("（")[0] for x in raw["reasons"])))
             if "comparison" in raw and trial["position"] == 0 and len(raw["comparison"]["arms"]) == 2:
@@ -1082,6 +1082,22 @@ def advice(book, locked, scope, history, hints):
                 "seconds": round(costs, 4), "seconds_per_win": round(costs/wins, 4) if wins else None,
                 "tokens": None, "fees": None, "outcomes": outcomes, "comparisons": len(comparisons)},
                 excluded_steps=trials-len(observations))
+
+
+def exploration(plan, observations):
+    """Count actual, eligible deferrals only. No inference from older receipts."""
+    alt = plan["alternative"]
+    failed = (plan["retry_review"] or {}).get("failures", {})
+    if not alt or alt["kind"] != "explore" or alt["strategy"] in failed or plan["next"] in failed:
+        return None
+    name = alt["strategy"]
+    sources = set()
+    for row in reversed(observations):
+        if (row["strategy"] != plan["next"] or row["decision"] != "accept_candidate"
+                or row.get("deferred") != name):
+            break
+        sources.add(row["against"])
+    return dict(strategy=name, deferred_sources=len(sources), suggest_compare=len(sources) >= 2)
 
 
 def retry_review(book, plan, observations):
@@ -1221,6 +1237,11 @@ def learn(a, path, locked, book):
     plan = advice(book, locked, scope, history, hints)
     plan["alternative"] = alternative(plan)
     plan["retry_review"] = retry_review(book, plan, history[0])
+    plan["exploration"] = exploration(plan, history[0])
+    failed = (plan["retry_review"] or {}).get("failures", {})
+    alt = plan["alternative"]
+    plan["retry_alternative"] = (alt["strategy"] if plan["next"] in failed and alt
+                                 and alt["kind"] == "explore" and alt["strategy"] not in failed else None)
     if hints:
         plan["experience"]["sha256"] = a.expect_experience
     if a.action == "advise":
@@ -1230,7 +1251,10 @@ def learn(a, path, locked, book):
     if a.compare:
         need(plan["alternative"], "對照需要兩次剩餘額度與另一個可試方法")
     review = plan["retry_review"]
-    if review and (a.compare or plan["next"] in review["failures"]):
+    if a.use_alternative:
+        need(not a.compare, "替代試作不可同時對照")
+        need(plan["retry_alternative"], "本輪沒有可替代跨環境失敗方法的未試策略")
+    elif review and (a.compare or plan["next"] in review["failures"]):
         need(a.reviewed_retry == review["id"], "曾在其他環境遭拒，先核對 advise.retry_review 並確認重試")
     else:
         need(not a.reviewed_retry, "本輪不需重試確認，請重讀 advise")
@@ -1250,7 +1274,7 @@ def learn(a, path, locked, book):
         need(not all(met), "基準已達停止值，無須試作")
     if a.compare:
         return paired_step(a, path, locked, book, plan, started)
-    name = plan["next"]
+    name = plan["retry_alternative"] if a.use_alternative else plan["next"]
     trial = dict(id=uuid.uuid4().hex, strategy=name, source=source, scope=plan["scope"],
                  out=str(Path(a.out).resolve()))
     if plan.get("experience", {}).get("applied"):
@@ -1258,6 +1282,10 @@ def learn(a, path, locked, book):
     book["pending"] = trial
     save_book(path, book, locked)
     result, detail = run_method(a, locked, book, plan, name, a.out)
+    if a.use_alternative:
+        detail["avoided_retry"] = review
+    elif plan["exploration"] and result["decision"] == "accept_candidate":
+        detail["deferred_strategy"] = plan["exploration"]["strategy"]
     need(open_lock(a.locked) == locked and read_json(path) == book
          and digest(tree(a.baseline)) == locked["baseline"] and digest(tree(a.source)) == source
          and runtime_scope(locked) == plan["scope"], "試作中依據已變動，先人工查核")
@@ -1405,7 +1433,9 @@ def main(argv=None):
             p.add_argument("--baseline", required=True)
             p.add_argument("--out", required=True)
         if name == "step":
-            p.add_argument("--reviewed-retry", help="確認先前失敗原因後提供本輪 retry_review.id")
+            mode = p.add_mutually_exclusive_group()
+            mode.add_argument("--use-alternative", action="store_true", help="改試未遭拒的備選策略")
+            mode.add_argument("--reviewed-retry", help="確認先前失敗原因後提供本輪 retry_review.id")
             p.add_argument("--compare", action="store_true", help="同一來源試兩個方法，佔兩次額度")
             p.add_argument("--baseline", required=True)
             p.add_argument("--source", required=True)

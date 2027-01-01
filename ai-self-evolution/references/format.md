@@ -1,4 +1,4 @@
-# 契約、狀態與命令 · v3.6.1
+# 契約、狀態與命令 · v3.6.2
 
 範例可直接讀取 [程式](../../examples/code/contract.json)、[資料](../../examples/data/contract.json) 與 [文章](../../examples/article/contract.json)。以下命令以技能資料夾為起點，檔名代表你的工作檔。正式專案請在倉庫外保管工作資料。
 
@@ -230,3 +230,38 @@ python3 scripts/avals.py step other.json --expect-lock "$OTHER_ID" --experience 
 - **輸出**　只有入選的合格副本寫至 `--out`。`comparison.arms` 依執行次序列出策略、原始裁決、指紋、指標、原因與秒數。`selected` 是入選策略，`reason` 記錄依據。頂層 `seconds` 對應最後登記的單一方法，兩組與共用前置量測合計見 `comparison.measured_seconds`。不含等候、讀取歷史、報告落盤、最終複製和未完成的中斷等成本。
 - **經驗效應**　只在 `transfer` 下依結果標示 `positive`、`negative` 或 `tie`。無法分出優劣、執行失敗或本地探索時為 `unknown`。此欄只描述這一對方法的品質及通過狀況，不推估整個專案的成本或長期效益。
 - **交接**　兩份驗收報告都要保留。兩組結果一併更新進度，入選候選最後登記。通過但未被選用的組別在內部記為 `not_selected`，會占用次數並避免對相同來源再試。蒸餾時略過，不計入成功或拒絕。`advise.last_comparison` 顯示同環境最近一組對照，`benefit.outcomes` 與 `benefit.comparisons` 彙整實測。每次重新推薦、蒸餾或登記採用時都會核對學習契約的歷史報告。
+
+<a id="review362"></a>
+
+## v3.6.2 候選版驗收與交接
+
+### 一般任務
+
+沿用原本的鎖、最佳副本和分開保存的進度核對檔。讀取 `advise` 後依下列欄位決定。
+
+- `retry_alternative` 只在首選曾於不同環境被拒、尚可對照且另有未試又未列入重試審查的方法時提供。將原本的 `step` 加上 `--use-alternative` 即可只用一次額度，報告的 `avoided_retry` 留下原失敗來源。這不會消除舊失敗或核准重試。僅剩一次時不提供此捷徑。
+- `exploration` 為空表示本輪不合條件。只有同環境、同一首選連續獲採為最佳候選，且每次都有相同的未試備選及足夠對照額度，才累計不同來源數 `deferred_sources`。兩個來源起 `suggest_compare` 提醒可用 `--compare`，總共預留兩次。舊報告缺欄位、中斷連續獲選的試作、已做對照都不補算。此數值無法證明其他方法更好或判斷施工者動機。
+
+### 版本維護者
+
+驗收器本身須先由擁有者審核並另存唯讀副本。兩端固定同一份 [review.py](../scripts/review.py)，不要從待測分支即時載入。基準使用 v3.6.1 的 `b538507d28fbad1f871d9052fd7a3d41e84500a6`。兩個乾淨目錄各自獨立，不含快取、捷徑或可執行檔。只忽略根目錄的 `.git` 資料夾。申報與輸出均放在目錄外。
+
+1. 在無金鑰、無敏感檔案的可拋棄環境執行。先用原版 guard 核對申報、四項能力與至少 161 項原測試。另跑候選全套測試，保存兩份原始輸出。
+
+```bash
+python3 -I -B /trusted/review.py evaluate --baseline /review/v361 --candidate /review/v362 --declared-diff /review/diff.json > /review/report.json
+python3 -B -m unittest discover -s /review/v362/ai-self-evolution/scripts -v
+```
+
+2. 單看 `review.py` 的退出碼。`2` 表示阻擋，`3` 表示檢測通過、待人審核。中止、檔案缺失或其他錯誤都不得放行。先看 `performance.regressions`，再讀 `runs` 原始輸出。舊範例檢查容量、原始輸入、完成條件與成品批數。三種策略各跑四組，逐案比較批數、試作數、拒絕數，任一增加就攔下待查。訓練另比。`completed_with_rejections` 指曾遭拒仍達標的案例數，拒絕減少時此數也會下降。中途失敗無完整分母時不提供成功率。另用真實舊鎖驗證換版後仍能保留拒絕、阻擋未確認重試並用備選完成。時間只列觀察值。
+
+3. 擁有者獨立核對報告來源、全套測試與版本指紋。驗簽端在 `/trusted/allowed_signers` 放一行 `avals-owner`、空格及擁有者的 OpenSSH 公鑰。施工者不能修改該檔、驗收器或啟動命令。擁有者同意後才在獨立可信設備簽署原始報告。私鑰不進專案、不交 AI、不進測試環境。
+
+```bash
+ssh-keygen -Y sign -f /private/owner_key -n avals-release-v1 /review/report.json
+python3 -I -B /trusted/review.py verify --baseline /review/v361 --candidate /review/v362 --report /review/report.json --signature /review/report.json.sig
+```
+
+4. 只有驗簽端 `approved` 且退出碼 `0` 才代表這份報告與兩棵目錄通過簽核。驗簽只讀檔並呼叫 `/usr/bin/ssh-keygen`，不執行候選。簽章綁定報告原文、版本內容和驗收器指紋，不含分支名稱、有效期或撤銷清單。發布前核對仍是同一版。舊版與候選同帳號可改寫可信端時，此隔離無效。
+
+這是離線流程，不會自動限制 `adopt` 或 GitHub 推送。未設定強制檢查的主線仍需另外管理。簽章只能證明誰簽了該份報告，不能代替可信的執行環境。[OpenSSH 指令說明](https://man.openbsd.org/ssh-keygen) · [GitHub 分支保護](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)

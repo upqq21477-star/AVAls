@@ -4,16 +4,18 @@
 
 在名單去重範例中，第一種方法誤刪一位成員，AVAls 拒絕這版。換方法後，重複列從 **2 → 1 → 0**，三位成員都還在。[看這個範例](examples/learning/contract.json)
 
-**v3.6.1** · [AI 操作說明](ai-self-evolution/SKILL.md) · [跨對話交接](#handoff) · [下載 main 版 ZIP](https://github.com/upqq21477-star/AVAls/archive/refs/heads/main.zip) · [下期預告](#v37-preview)
+**v3.6.2 候選版** · [AI 操作說明](ai-self-evolution/SKILL.md) · [跨對話交接](#handoff) · [下載候選版 ZIP](https://github.com/upqq21477-star/AVAls/archive/refs/heads/review/avals-v3.6.2.zip) · [下期預告](#v37-preview)
 
-**這次更新保護兩件事。** 新任務把最新進度另存一份指紋，工作包被換回舊版就暫停。候選少了上一個最佳版本的檔案，未經核准就退回。[設定與限制](ai-self-evolution/references/format.md#checkpoint)
+**換版本，失敗紀錄跟著走。** 舊方法曾遭拒，接手的 AI 可以改試已核准的備選方法。連續兩次有機會對照卻沒試，系統會提醒。維護者可逐案檢查退步，再由擁有者獨立簽核。[查看驗收方式](ai-self-evolution/references/format.md#review362)
+
+**進度與檔案保護。** 新任務把最新進度另存一份指紋，工作包被換回舊版就暫停。候選少了上一個最佳版本的檔案，未經核准就退回。[設定與限制](ai-self-evolution/references/format.md#checkpoint)
 
 ## 把這段貼給 AI
 
 把括號換成你的需求，附上檔案或 AI 有權讀取的專案網址。用手機也能開始。
 
 ```text
-請用 https://github.com/upqq21477-star/AVAls
+請用 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.6.2
 先讀 README 和 ai-self-evolution/SKILL.md。
 
 我要改善〔作品或流程〕，問題是〔目前的錯誤〕。
@@ -61,12 +63,12 @@ AI 把要求寫入專案自己的 `contract.json`，保留原件，另做一份�
 2. **驗收紀錄**　保留原始設定 `contract.json` 供查閱，續做時沿用鎖定檔。假設鎖定檔叫 `locked.json`，一起帶走 `locked.json.progress.json` 與已產生的 `locked.json.progress.json.reports/`。由擁有者另外保存鎖定編號，接手時獨立核對。
 3. **接手資訊**　技能版本、執行環境、最後裁決、失敗原因、剩餘預算、阻塞與下一步。多步工作附任務狀態、輸入及證據，人工驗收附核准紀錄。測試輸出若含私人資料，勿上傳到公開倉庫。
 
-**另行交接核對檔。** v3.6.1 新任務還需要最新的 `<鎖定編號>.json`。請由擁有者從執行環境的 `~/.local/state/avals/` 或自訂的 `AVALS_LEDGER_DIR` 分開保存與移交。用手機換對話前，先確認原執行環境會保留這份檔案。若環境會重置，先取回最新核對檔，勿把它放進工作包。舊鎖的 `status.checkpoint` 為 `null`，需另查最新進度。
+**另行交接核對檔。** 自 v3.6.1 起，新任務還需要最新的 `<鎖定編號>.json`。請由擁有者從執行環境的 `~/.local/state/avals/` 或自訂的 `AVALS_LEDGER_DIR` 分開保存與移交。用手機換對話前，先確認原執行環境會保留這份檔案。若環境會重置，先取回最新核對檔，勿把它放進工作包。舊鎖的 `status.checkpoint` 為 `null`，需另查最新進度。
 
 **請目前的 AI 整理交接包**
 
 ```text
-請依 https://github.com/upqq21477-star/AVAls 的 README
+請依 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.6.2 的 README
 交接清單，打包作品、驗收紀錄與接手資訊。
 保留相對路徑，只交給我。最新進度核對檔請另外交給我保管。
 附一份交接摘要，寫出各版本的路徑、最後裁決及下一個動作。
@@ -77,7 +79,7 @@ AI 把要求寫入專案自己的 `contract.json`，保留原件，另做一份�
 **交給下一個 AI 的題詞**
 
 ```text
-請用 https://github.com/upqq21477-star/AVAls 接續附件中的工作。
+請用 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.6.2 接續附件中的工作。
 先讀 ai-self-evolution/SKILL.md。沿用原契約與我另給的鎖定編號。
 確認已掛載擁有者另存的最新核對檔，舊鎖先人工核實。
 用 status 核對目標、現行版、最佳副本、上輪裁決與未完成事項。
@@ -106,7 +108,7 @@ AI 把要求寫入專案自己的 `contract.json`，保留原件，另做一份�
 
 **想先試用？** 把這句貼給能執行 Python 的 AI。
 
-> 請從 https://github.com/upqq21477-star/AVAls 讀取 README，檢視並在隔離環境跑「實作一」的名單範例。只用範例資料，回報第一輪為何拒絕、後兩輪的重複列數，以及原件有沒有改變。
+> 請從 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.6.2 讀取 README，檢視並在隔離環境跑「實作一」的名單範例。只用範例資料，回報第一輪為何拒絕、後兩輪的重複列數，以及原件有沒有改變。
 
 手動試跑需要 Python 3.9 以上和 Bash。從倉庫根目錄執行下方範例。給 AI 使用時可直接讀取[操作規格](ai-self-evolution/references/format.md)，該文件中的命令從技能目錄開始。
 
@@ -293,7 +295,9 @@ python3 -B examples/tuning/benchmark.py
 
 ## 如何驗證技能自身的改動
 
-正式送審使用[外部驗收程式](ai-self-evolution/scripts/guard.py)。由驗收者從候選目錄外執行已審定的副本，指定可信原版、候選與施工者的差異申報。它會先比對檔案，再用原版測試與四項行為挑戰檢查候選引擎。原始輸出會留在 JSON 報告。缺少證據就暫停，通過也不自動合併。[查看重跑方式](ai-self-evolution/references/format.md#release-guard)
+本候選版新增[版本驗收工具](ai-self-evolution/scripts/review.py)。先在獨立環境執行 `evaluate`，舊測試、逐案對照和跨版接手都通過時仍為 `awaiting_review`。只有可信驗收端執行 `verify` 核准才可交給人決定是否發布。這兩個指令使用[獨立退出碼](ai-self-evolution/references/format.md#review362)，不會變更 GitHub 權限。
+
+其中第一關使用[外部驗收程式](ai-self-evolution/scripts/guard.py)。由驗收者從候選目錄外執行已審定的副本，指定可信原版、候選與施工者的差異申報。它會先比對檔案，再用原版測試與四項行為挑戰檢查候選引擎。原始輸出會留在 JSON 報告。缺少證據就暫停，通過也不自動合併。[查看重跑方式](ai-self-evolution/references/format.md#release-guard)
 
 保留一份已確認版本的 [獨立驗收程式](ai-self-evolution/scripts/audit.py)，用它測試待更新的 `avals.py` 和同目錄的 `learning.py`。自測時可以在倉庫根目錄執行下列命令。正式比對時將第一個路徑換成獨立保存的驗收程式，並核對其指紋。
 
@@ -322,7 +326,7 @@ python3 -B ai-self-evolution/scripts/audit.py --candidate ai-self-evolution/scri
 
 v3.2 的契約不能直接套用。請依 [遷移步驟](docs/changes.md) 對照舊設定，保留既有成果後重新驗收。
 
-v3.6.1 可讀取舊進度，舊鎖維持原保護範圍。程式指紋更動後，舊試作仍計入額度，不參與新版排序。若即將重試舊環境曾拒絕的方法，先查核原因。詳見[版本差異與遷移](docs/changes.md)。
+v3.6.2 可讀取舊進度，舊鎖維持原保護範圍。程式指紋更動後，舊試作仍計入額度，不參與新版排序。若即將重試舊環境曾拒絕的方法，先查核原因。詳見[版本差異與遷移](docs/changes.md)。
 
 <a id="v37-preview"></a>
 

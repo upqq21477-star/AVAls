@@ -1,5 +1,12 @@
 # 版本差異與遷移
 
+## v3.6.2 候選 · 換版續跑與獨立簽核
+
+- `advise` 只從同環境、指紋已核對的試作追蹤未試的備選方法。連續兩輪合資格才建議對照，照常受剩餘額度限制。[行為測試](../ai-self-evolution/scripts/test_continuity.py)
+- `step --use-alternative` 避開跨環境已拒絕的首選。沿用 schema 5、原始報告及原有進度保護。舊版沒有記錄的探索機會保持未知。
+- [版本驗收工具](../ai-self-evolution/scripts/review.py)使用 v3.6.1 固定範例和原測試，再做 12 組逐案對照及一次跨版接手。新增測試另跑。[驗簽與退化測試](../ai-self-evolution/scripts/test_review.py)
+- [正式簽核](../ai-self-evolution/references/format.md#review362)需要可信外部副本、獨立操作身分和 OpenSSH。一般任務不需要簽章。此版未更動遠端權限。
+
 ## v3.6.1 · 保護進度、逐檔核對、獨立驗收
 
 - **進度倒退**　[名單範例](../examples/learning/contract.json)試作兩次後換回最初工作包，v3.6 仍接受原鎖並顯示已用 0 次。新鎖從工作包外比對最新進度，舊包會被擋下。原工作仍為已用 2 次、剩餘 2 次，下一個方法為 `dedupe`。
