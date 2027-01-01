@@ -1,64 +1,101 @@
-# AVAls
+# AVAls · AI 自我檢測與演化 v3.3
 
-**AI 說做好了不算，程式查得到才算。** v3.2 通用版
+讓 AI 在多輪修改中保留有效成果，找出下一個需要改善的問題，並用同一套標準驗收。適用於反覆修正程式、整理資料、編輯文章，以及跨對話接手工作。
 
-讓 AI 反覆修改同一份成果時，先鎖住完成條件，再由程式實際比較新舊版。真的變好才保留，變差、沒變或證據不足都不放行。
+**例子**　名單原本有 3 筆重複資料。第一輪清到 0 筆，第二輪又出現 2 筆。即使優於最初版本，第二輪仍會被拒絕。若有人數相同但成員被替換，範例也會攔下。
 
-程式、資料、文章都能用。每種工作只要說明「怎麼查」，不用改核心程式。
+[下載最新 ZIP](https://github.com/upqq21477-star/AVAls/archive/refs/heads/main.zip) · [技能入口](ai-self-evolution/SKILL.md) · [命令與格式](ai-self-evolution/references/format.md) · [版本差異與遷移](docs/changes.md)
 
-## 手機怎麼用
+## 手機開始使用
 
-1. [下載整包 ZIP](https://github.com/upqq21477-star/AVAls/archive/refs/heads/main.zip)，跟你要改的東西一起傳給**能執行程式**的 AI。
-2. 貼上這段，把前兩行換成你的內容：
+1. 下載整包 ZIP，連同要改善的內容交給能解壓和執行 Python 的 AI。只想審核時，明確寫「只審核」。
+2. 複製下方題詞，填寫前三行。已有鎖定編號與交接資料就一併提供。
+3. 首次確認每項檢查能抓到你真正關心的錯誤。將鎖定編號保存在工作區之外。下一次說「繼續」時，沿用同一個編號及進度。
 
 ```text
-目標：（一句話）
-不能動的：（檔案、內容或規則）
+目標＝
+要保留的成果與不能做的事＝
+完成條件及可用額度＝
 
-讀 ai-self-evolution/SKILL.md，照著做。
-先寫出契約給我看：完成條件是什麼、每一項怎麼查。
-我確認後才鎖定，並把鎖定編號給我。
-之後只改副本。每輪回報結果、改了什麼、還沒驗證的、要我決定的。
+讀 ai-self-evolution/SKILL.md，優先接續現有狀態。
+初次先列出每項要求、檢查方法及一個應被拒絕的反例。
+確認後才鎖定。只改副本，先處理最影響交付的缺陷。
+每輪回報成果、進度、效益、核心偏移與裁決。
+證據不足就明列缺口。未經授權不花額度、不刪除、不部署。
+收尾時保留可供下一個對話接手的版本、狀態、證據和下一步。
 ```
 
-3. AI 會先給你看契約。**只要檢查一件事：它列的檢查，是不是你真正在意的。**
-4. 把鎖定編號存起來。之後編號不同，代表標準被換過。
+只讀文字時，AI 可以分析缺陷與設計驗收方法，所有未執行的測試必須標記為未驗證。下載 ZIP 不會安裝背景服務，工作需要由 AI 或操作者啟動。
 
-如果 AI 說它不能執行程式，這套只剩規則的作用，結果都要當成未驗證。
+## 哪些工作由誰完成
 
-## 四種結果
-
-| 結果 | 意思 |
+| 工作 | 負責方式 |
 |---|---|
-| `accept_candidate` | 查得到進步，沒有東西變壞 |
-| `reject` | 有東西壞了，或有人動了判分的檔案 |
-| `no_gain` | 沒有變好，或根本沒改 |
-| `blocked` | 證據不足，不能算過 |
+| 找出缺陷、選改善策略、施工 | AI 或操作者依任務執行，先做最小可重現對照 |
+| 鎖定標準 | `lock` 記錄契約、原始目錄、保護檔及判分檔的指紋 |
+| 追蹤計畫 | `tasks` 依實際證據列出可沿用、過期、等待和下一個可做的任務 |
+| 比較新舊成果 | `check` 在暫存副本執行命令、核對成品、量測指標並保存報告 |
+| 續跑與協作 | `status` 讀取進度和版本，`commit` 防止舊狀態覆蓋新狀態 |
+| 採用與部署 | 由擁有者決定。`adopt` 只登記已確認採用的版本，不會替換檔案或發布 |
 
-## 試跑
+「演化」指可驗證的成果、操作方式和技能修訂。工具不訓練模型，也不自動發明新策略。AI 實際少做幾次、節省多少 Token 或提升多少品質，都需要專案內的量測。
 
-需要 Python 3.9 以上，不用裝其他東西。
+## 一次看懂三種範例
+
+| 範例 | 改善方法 | 防止誤判 |
+|---|---|---|
+| [程式](examples/code/contract.json) | 折扣超過總價時歸零 | 舊版必須跑出預期錯誤，候選須同時通過舊功能測試 |
+| [資料](examples/data/contract.json) | 減少重複列 | 比對完整欄位、所有不同列的集合與人數，禁止同人數換人 |
+| [文章](examples/article/contract.json) | 補齊日期與時間 | 先查必要詞，再由人確認內容。未核准時停在 blocked |
+
+## 實際試跑
+
+需要 Python 3.9 以上。工具本身只用標準函式庫，專案測試所需套件另計。以下在解壓後的倉庫根目錄以 Bash 執行，練習使用獨立暫存目錄。正式使用時請改用可持久保存、由擁有者控管的目錄。
 
 ```bash
-cd ai-self-evolution/scripts
-python3 -B -m unittest test_avals
+TOOL=ai-self-evolution/scripts/avals.py
+WORK=$(mktemp -d)
+LOCK="$WORK/locked.json"
+JOB=examples/code
+
+python3 "$TOOL" lock "$JOB/contract.json" --baseline "$JOB/old" --out "$LOCK" > "$WORK/id.json"
+cat "$WORK/id.json"
+ID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["lock"])' "$WORK/id.json")
+
+python3 "$TOOL" check "$LOCK" --expect-lock "$ID" --baseline "$JOB/old" --candidate "$JOB/new"
+python3 "$TOOL" status "$LOCK" --expect-lock "$ID" --candidate "$JOB/new"
 ```
 
-自己跑一個例子：
+首次會得到 `accept_candidate`。此時 `best` 指向候選，`current` 保持原始版。原樣再驗一次會得到 `no_gain` 和 `reverified: true`，不重複計算同一次修復。正式驗收的 ID 要來自擁有者獨立保存的紀錄。
+
+在倉庫根目錄執行完整測試，包含跨輪更新、資料替換、依賴變更、併發寫入和核准失效。
 
 ```bash
-python3 avals.py lock ../../examples/code/contract.json --baseline ../../examples/code/old --out /tmp/locked.json
-python3 avals.py check /tmp/locked.json --baseline ../../examples/code/old --candidate ../../examples/code/new
+python3 -B -m unittest discover -s ai-self-evolution/scripts
 ```
 
-最後看到 `"decision": "accept_candidate"` 就對了。
+## 如何讀取裁決
 
-## 內容
+| 裁決 | 退出碼 | 下一步 |
+|---|---:|---|
+| `accept_candidate` | 0 | 通過已配置的必要檢查，且有新改善。保留最佳副本，另行決定採用 |
+| `blocked` | 2 | 依據、權限或執行結果不足。補齊後重驗 |
+| `reject` | 3 | 測試失敗、違反保護、指標退步或未達硬門檻。維持先前成果 |
+| `no_gain` | 4 | 無新改善或未滿足最小改善要求。停止該路徑 |
 
-| 檔案 | 用途 |
-|---|---|
-| [SKILL.md](ai-self-evolution/SKILL.md) | 給 AI 的規則 |
-| [format.md](ai-self-evolution/references/format.md) | 欄位寫法和**做不到的事** |
-| [avals.py](ai-self-evolution/scripts/avals.py) | 檢查程式 |
-| [examples](examples/) | 程式、資料、文章三個例子 |
-| [changes.md](docs/changes.md) | 跟 v3.1 差在哪 |
+比較時區分原始基準 `baseline`、已登記採用版 `current`、最佳候選 `best` 和本輪 `candidate`。各指標依歷史最佳值及允許退步量分別把關，不以總分抵銷缺陷。相同策略對不同候選累積相同拒絕原因達上限，下一次會要求換方法。
+
+## 跨對話交接
+
+- 保留原始目錄、已採用版本及最佳候選實體副本。工具保存版本指紋，檔案備份由操作者管理。
+- 一起保留鎖定檔、旁邊的 `.progress.json` 和 `.progress.json.reports/`，另帶任務狀態、人工驗收紀錄與擁有者保存的編號。報告可含私人測試輸出，請留在私人工作區。
+- 接手先執行 `status`，比對版本和最終目標。對多步驟工作，提供 `--state` 及 `--candidate`，確認失效範圍和必要任務。中斷的操作先確認是否已產生副作用。
+- 收斂前檢查完整回歸、實際使用環境、遷移、備份及回退。現行版與清冊不符時，先釐清差異，保留已採用成果。
+
+## 使用邊界
+
+工具只能核對已寫入契約的檢查，不理解任意自然語言要求。檔案一致並不能證明內容正確。成本、權限、主觀品質、實際資料是否被下游使用，仍需相應的宿主控制、測試或人工確認。
+
+驗收會執行專案程式，暫存副本無法隔離系統權限。不信任的專案請在可拋棄、無敏感資料的隔離環境執行。鎖定檔、進度和核准紀錄應由獨立可信任的操作者保管。有權改寫整套紀錄的人仍能改變裁決依據。
+
+v3.2 的契約不能直接套用。請依 [遷移步驟](docs/changes.md) 對照舊設定，保留既有成果後重新驗收。

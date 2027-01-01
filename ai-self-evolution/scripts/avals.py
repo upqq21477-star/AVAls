@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""AVAls v3.2 通用驗收：程式自己跑測試、開檔核對、比較新舊版，不採信 AI 自己填的結果。
+"""AVAls v3.3 通用驗收：程式自己跑測試、開檔核對、比較新舊版，不採信 AI 自己填的結果。
 
   lock    鎖定契約（擁有者確認後做一次）
   check   驗收候選版
+  status  讀取最近裁決與最佳候選
+  adopt   登記已獲授權採用的最佳版本，不執行部署
   tasks   核對任務樹，列出失效與可做的任務
   commit  寫入狀態檔，版本不符就退回
 
@@ -10,6 +12,9 @@
 """
 import argparse
 import contextlib
+import csv
+import time
+import uuid
 import fnmatch
 import hashlib
 import json
@@ -28,10 +33,10 @@ from pathlib import Path
 EXIT = {"accept_candidate": 0, "blocked": 2, "reject": 3, "no_gain": 4}
 IGNORED = {".git", "__pycache__", ".DS_Store"}
 STATES = {"pending", "running", "review", "accepted", "blocked"}
-CHECKERS = {"json", "text", "sha256", "command", "human"}
+CHECKERS = {"json", "text", "sha256", "command", "human", "csv_set"}
 CONTRACT_KEYS = {"schema_version", "goal", "done_when", "ask_owner", "limits", "protected",
                  "tests", "outputs", "metrics", "required_tasks", "max_same_failures",
-                 "env_allow"}
+                 "env_allow", "plan"}
 
 
 class Problem(ValueError):
@@ -100,7 +105,9 @@ def tree(root):
     root = Path(root)
     need(root.is_dir(), f"找不到資料夾：{root}")
     out = {}
-    for base, dirs, files in os.walk(root):
+    def failed_read(error):
+        raise error
+    for base, dirs, files in os.walk(root, onerror=failed_read):
         for name in list(dirs) + files:
             if name not in IGNORED:
                 need(not (Path(base) / name).is_symlink(), f"不接受捷徑：{Path(base) / name}")
@@ -116,6 +123,8 @@ def tree(root):
 def inside(root, relative):
     need(text(relative), "路徑是空的")
     root = Path(root).resolve()
+    need(not Path(relative).is_absolute() and not set(Path(relative).parts) & (IGNORED | {".."}),
+         f"必須是範圍內可追蹤的相對路徑：{relative}")
     p = (root / relative).resolve()
     need(p == root or root in p.parents, f"路徑超出範圍：{relative}")
     return p
@@ -123,7 +132,7 @@ def inside(root, relative):
 
 def outside(path, root, what):
     root = Path(root).resolve()
-    need(root not in Path(path).resolve().parents, f"{what}不能放在候選版資料夾裡，否則 AI 改得到")
+    need(root != Path(path).resolve() and root not in Path(path).resolve().parents, f"{what}不能放在候選版資料夾裡，否則 AI 改得到")
 
 
 def matches(files, patterns):
@@ -159,22 +168,37 @@ def valid_command(row, what):
 
 
 def validate(c):
-    need(isinstance(c, dict) and c.get("schema_version") == 4, "契約 schema_version 要是 4")
+    need(isinstance(c, dict) and c.get("schema_version") == 5, "契約需遷移到 schema_version 5，重新確認並鎖定")
     unknown = set(c) - CONTRACT_KEYS
     need(not unknown, f"看不懂的契約欄位：{sorted(unknown)}")
     need(text(c.get("goal")), "goal 不能空白")
-    texts(c, "done_when", required=True)
+    done = c.get("done_when")
+    need(isinstance(done, dict) and done and all(map(text, done)), "done_when 需將每項條件對應到檢查 ID")
     for key in ("ask_owner", "limits", "protected", "required_tasks", "env_allow"):
         texts(c, key)
     limit = c.get("max_same_failures", 2)
     need(type(limit) is int and limit >= 1, "max_same_failures 要是正整數")
     tests, outputs, metrics = (items(c, k) for k in ("tests", "outputs", "metrics"))
     need(tests or outputs, "至少要有一項 tests 或 outputs，否則沒有東西可以驗")
+    check_ids = [row["id"] for row in tests + outputs + metrics]
+    need(len(check_ids) == len(set(check_ids)), "檢查 ID 不可跨類別重複")
+    for label in done:
+        refs = texts(done, label, required=True)
+        need(set(refs) <= set(check_ids), f"{label} 引用了未知檢查")
+    plan = c.get("plan", {})
+    need(isinstance(plan, dict) and all(map(text, plan)), "plan 必須是任務 ID 到依賴的對照表")
+    for key in plan:
+        deps = texts(plan, key)
+        need(len(set(deps)) == len(deps) and set(deps) <= set(plan), f"{key} 依賴錯誤")
+    TopologicalSorter(plan).prepare()
+    need(set(c.get("required_tasks", [])) <= set(plan), "必要任務必須在 plan 中鎖定")
     for t in tests:
         valid_command(t, t["id"])
         need(type(t.get("min_cases", 1)) is int and t.get("min_cases", 1) >= 1,
              f"{t['id']} 的 min_cases 要是正整數")
         need(type(t.get("fixes", False)) is bool, f"{t['id']} 的 fixes 要是 true 或 false")
+        if t.get("fixes"):
+            need(text(t.get("expected_failure")), f"{t['id']} 缺預期失敗訊息 expected_failure")
         if "count" in t:
             try:
                 need(re.compile(t["count"]).groups == 1, f"{t['id']} 的 count 要剛好一個括號群組")
@@ -185,6 +209,8 @@ def validate(c):
         need(m.get("better") in ("higher", "lower"), f"{m['id']} 的 better 要是 higher 或 lower")
         role = m.get("role", "goal")
         need(role in ("goal", "guard"), f"{m['id']} 的 role 要是 goal 或 guard")
+        if "target" in m:
+            need(number(m["target"]), f"{m['id']} 的 target 必須是數字")
         if role == "goal":
             need(number(m.get("min_gain")) and m["min_gain"] > 0, f"{m['id']} 要有大於 0 的 min_gain")
         need(number(m.get("max_loss", 0)) and m.get("max_loss", 0) >= 0,
@@ -195,6 +221,8 @@ def validate(c):
         need(text(o.get("path")), f"{o['id']} 要有 path")
         kind = o.get("checker")
         need(kind is None or kind in CHECKERS, f"{o['id']} 的檢查器不認得：{kind}")
+        if kind == "csv_set":
+            texts(o, "columns", required=True)
         if kind == "command":
             valid_command(o, o["id"])
         if kind == "sha256":
@@ -206,7 +234,7 @@ def validate(c):
             need(o.get("contains") or o.get("forbids"), f"{o['id']} 要寫 contains 或 forbids")
     need(any(t.get("fixes") for t in tests)
          or any(m.get("role", "goal") == "goal" for m in metrics)
-         or any(o.get("checker") for o in outputs),
+         or any(o.get("checker") in {"text", "json", "human", "sha256"} for o in outputs),
          "沒有辦法證明進步：請加 fixes 測試、goal 指標或有檢查器的成品")
     return c
 
@@ -221,6 +249,9 @@ def lock(contract, baseline):
     validate(contract)
     files = tree(baseline)
     need(files, "舊版資料夾是空的")
+    for o in items(contract, "outputs"):
+        if o.get("checker") == "csv_set":
+            csv_rows(inside(baseline, o["path"]), o["columns"])
     guarded = set()
     for p in contract.get("protected", []):
         found = matches(files, [p])
@@ -231,13 +262,13 @@ def lock(contract, baseline):
             found = matches(files, [f])
             need(found, f"{row['id']} 的 files 找不到：{f}")
             guarded |= found
-    return {"contract": contract, "baseline": digest(files),
+    return {"contract": contract, "baseline": digest(files), "run_id": uuid.uuid4().hex,
             "guarded": {f: files[f] for f in sorted(guarded)}}
 
 
 def open_lock(path):
     locked = read_json(path)
-    need(isinstance(locked, dict) and set(locked) == {"contract", "baseline", "guarded"}
+    need(isinstance(locked, dict) and set(locked) == {"contract", "baseline", "guarded", "run_id"}
          and isinstance(locked["guarded"], dict), "這不是 lock 產生的檔案")
     validate(locked["contract"])
     return locked
@@ -286,6 +317,10 @@ def count_cases(output, rule=None):
     if ran:
         skipped = re.findall(r"^(?:OK|FAILED) \(.*?skipped=(\d+)", output, re.M)
         return int(ran[-1]) - (int(skipped[-1]) if skipped else 0)
+    # pytest 的失敗案例也屬於已執行，收集錯誤另算。
+    summaries = re.findall(r"^.*?\b(?:passed|failed)\b.*? in [0-9.]+s.*$", output, re.M)
+    if summaries:
+        return sum(int(n) for n in re.findall(r"(\d+) (?:passed|failed)\b", summaries[-1]))
     passed = re.findall(r"\b(\d+) passed\b", output)
     return int(passed[-1]) if passed else 0
 
@@ -293,7 +328,12 @@ def count_cases(output, rule=None):
 def run_test(t, source, env_allow):
     status, output = execute(t, source, env_allow)
     cases = count_cases(output, t.get("count"))
-    if status == "pass" and cases < t.get("min_cases", 1):
+    if status == "fail" and re.search(
+            r"\ATraceback \(most recent call last\):|^ERROR[: ]|^FAILED .*errors=|^.*\b[1-9]\d* errors?\b.* in [0-9.]+s", output, re.M):
+        status = "test_error"
+    if status == "fail" and cases == 0 and "Traceback (most recent call last)" in output:
+        status = "test_error"
+    if status in ("pass", "fail") and cases < t.get("min_cases", 1):
         status = "too_few_cases"
     return {"id": t["id"], "status": status, "cases": cases, "log": output}
 
@@ -315,7 +355,19 @@ def measure(m, source, env_allow):
     return statistics.median(values), output
 
 
-def check_output(o, candidate, env_allow, approved):
+def csv_rows(path, columns):
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        reader = csv.reader(stream, strict=True)
+        need(next(reader, None) == columns, "CSV 欄位不符")
+        rows = set()
+        for row in reader:
+            need(len(row) == len(columns), "CSV 列長度錯誤")
+            rows.add(tuple(row))
+        need(rows, "CSV 沒有資料")
+        return rows
+
+
+def check_output(o, candidate, env_allow, approved, baseline):
     """每種成品各有檢查器。沒有檢查器的一律是 unverified。"""
     kind = o.get("checker")
     p = inside(candidate, o["path"])
@@ -323,13 +375,21 @@ def check_output(o, candidate, env_allow, approved):
         return "fail", "檔案不存在"
     if kind is None:
         return "unverified", "沒有檢查器"
+    if kind == "csv_set":
+        original = csv_rows(inside(baseline, o["path"]), o["columns"])
+        try:
+            current = csv_rows(p, o["columns"])
+        except (Problem, csv.Error, UnicodeError) as e:
+            return "fail", str(e)
+        if original != current:
+            return "fail", f"缺少 {len(original - current)} 種原始列，新增 {len(current - original)} 種列"
+        return "pass", ""
     if kind == "human":
         return ("pass", "") if o["id"] in approved else ("needs_human", "等你看過")
     if kind == "sha256":
         return ("pass", "") if file_sha(p) == o["sha256"] else ("fail", "內容不符")
     if kind == "command":
-        status, output = execute(o, candidate, env_allow)
-        return status, output[-500:] if status != "pass" else ""
+        return execute(o, candidate, env_allow)
     try:
         body = p.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -365,12 +425,14 @@ def inspect_tasks(state, root):
         order = list(TopologicalSorter({i: t.get("deps", []) for i, t in tasks.items()}).static_order())
     except CycleError:
         raise Problem("任務互相等待，形成循環") from None
-    good, stale = set(), {}
+    good, stale, proofs = set(), {}, {}
     for i in order:
         t = tasks[i]
         if t["state"] != "accepted":
             continue
         why = [f"前提未過：{d}" for d in t.get("deps", []) if d not in good]
+        if t.get("upstream", {}) != {d: proofs.get(d) for d in t.get("deps", [])}:
+            why.append("缺少或使用過期的上游版本，需重驗")
         if not t.get("evidence"):
             why.append("沒有證據檔")
         for key in ("evidence", "based_on"):
@@ -378,33 +440,32 @@ def inspect_tasks(state, root):
                 p = inside(root, path)
                 if not p.is_file():
                     why.append(f"檔案不存在：{path}")
+                elif key == "evidence" and not p.stat().st_size:
+                    why.append(f"空白證據檔：{path}")
                 elif file_sha(p) != expected:
                     why.append(f"內容已變：{path}")
         if why:
             stale[i] = why
         else:
             good.add(i)
+            proofs[i] = digest({k: t.get(k, {}) for k in ("id", "evidence", "based_on", "upstream")})
     ready = [i for i in order if (tasks[i]["state"] == "pending" or i in stale)
              and set(tasks[i].get("deps", [])) <= good]
-    return {"accepted": sorted(good), "stale": stale, "ready": ready, "total": len(tasks)}
+    return {"accepted": sorted(good), "stale": stale, "ready": ready, "total": len(tasks),
+            "proofs": proofs, "next": ready[0] if ready else None,
+            "inputs": {i: {d: {"proof": proofs[d], "files": tasks[d]["evidence"]}
+                           for d in tasks[i].get("deps", [])} for i in ready},
+            "waiting": {i: t["state"] for i, t in tasks.items()
+                        if i not in good and i not in ready and i not in stale}}
 
 
 # ---------- 驗收 ----------
-
-def history(path):
-    if not Path(path).exists():
-        return []
-    try:
-        return [json.loads(x) for x in Path(path).read_text(encoding="utf-8").splitlines() if x]
-    except ValueError:
-        raise Problem(f"嘗試紀錄損壞：{path}") from None
-
 
 def stuck(rows, strategy, lock_id, limit):
     """同一方法連續用不同的候選版犯同樣的錯，達到上限就停。"""
     same, seen = None, set()
     for r in reversed([r for r in rows if r["strategy"] == strategy and r["lock"] == lock_id]):
-        if r["decision"] == "blocked":
+        if r["decision"] in ("blocked", "no_gain"):
             continue   # 環境問題不算方法失敗
         if r["decision"] == "accept_candidate" or (same is not None and r["failure"] != same):
             break
@@ -414,7 +475,7 @@ def stuck(rows, strategy, lock_id, limit):
 
 
 def check(locked, baseline, candidate, state=None, root=None, approvals=None,
-          attempts=None, strategy="default"):
+          *, progress, strategy="default"):
     c = locked["contract"]
     lock_id = digest(locked)
     result = {"decision": "blocked", "reasons": [], "lock": lock_id}
@@ -426,13 +487,16 @@ def check(locked, baseline, candidate, state=None, root=None, approvals=None,
     if digest(tree(baseline)) != locked["baseline"]:
         why.append("舊版被改過，跟鎖定時不同")
         return result, detail
-    if new == locked["baseline"]:
+    if new == locked["baseline"] and progress["best"] == locked["baseline"]:
         result["decision"] = "no_gain"
         why.append("候選版跟舊版完全相同")
         return result, detail
 
-    rows = history(attempts) if attempts else []
-    if stuck(rows, strategy, lock_id, c.get("max_same_failures", 2)):
+    rows = progress["attempts"]
+    first = progress["best"] == locked["baseline"]
+    result["against"] = progress["best"]
+    recheck = new == progress["best"] and not first
+    if not recheck and stuck(rows, strategy, lock_id, c.get("max_same_failures", 2)):
         why.append("這個方法已用不同候選版犯同樣的錯，先換方法再驗")
         result["stop_strategy"] = True
         return result, detail
@@ -442,17 +506,20 @@ def check(locked, baseline, candidate, state=None, root=None, approvals=None,
     wrong += [f"受保護的位置多了檔案：{f}"
               for f in sorted(matches(before, patterns) - set(locked["guarded"]))]
 
-    failures, holds, gains = list(wrong), [], []
+    if not first and new == locked["baseline"]:
+        wrong.append("候選退回原始基準，不能取代最佳版本")
+    failures, holds, gains, unmet = list(wrong), [], [], []
     if not wrong:   # 判分的檔案被動過，就不必再跑
         allow = c.get("env_allow", [])
         for t in items(c, "tests"):
             r = run_test(t, candidate, allow)
-            if t.get("fixes"):
-                r["baseline"] = run_test(t, baseline, allow)["status"]
-                if r["status"] == "pass" and r["baseline"] == "fail":
-                    gains.append(t["id"])
-                elif r["baseline"] not in ("pass", "fail"):
-                    holds.append(f"{t['id']}：舊版跑不出結果（{r['baseline']}）")
+            if t.get("fixes") and first:
+                old = r["baseline"] = run_test(t, baseline, allow)
+                if old["status"] == "fail" and t["expected_failure"] in old["log"]:
+                    if r["status"] == "pass":
+                        gains.append(t["id"])
+                elif old["status"] != "pass":
+                    holds.append(f"{t['id']}：舊版未有效重現指定缺陷（{old['status']}）")
             detail["tests"].append(r)
             if r["status"] == "fail":
                 failures.append(f"測試失敗：{t['id']}")
@@ -462,15 +529,24 @@ def check(locked, baseline, candidate, state=None, root=None, approvals=None,
         if approvals:
             need(isinstance(approvals, dict) and isinstance(approvals.get("approved"), list),
                  "看過的紀錄要有 candidate 和 approved")
-            if approvals.get("candidate") == new:
-                ok = set(approvals["approved"])
+            if (approvals.get("candidate") == new and approvals.get("lock") == lock_id
+                    and approvals.get("against") == progress["best"]):
+                ok = set(texts(approvals, "approved"))
+                need(set(texts(approvals, "improved")) <= ok, "改善項目必須經過核准")
+                need(ok <= {o["id"] for o in items(c, "outputs") if o.get("checker") == "human"},
+                     "核准的項目不在人工驗收清單")
         for o in items(c, "outputs"):
-            status, note = check_output(o, candidate, allow, ok)
+            status, note = check_output(o, candidate, allow, ok, baseline)
             r = {"id": o["id"], "status": status, "note": note}
-            if status == "pass":
-                r["baseline"] = check_output(o, baseline, allow, set())[0]
-                if r["baseline"] == "fail" or o["checker"] == "human":
+            if status == "pass" and o["checker"] == "human":
+                if o["id"] in texts(approvals, "improved"):
                     gains.append(o["id"])
+            elif status == "pass" and first:
+                r["baseline"] = check_output(o, baseline, allow, set(), baseline)[0]
+                if r["baseline"] == "fail" and o["checker"] != "command":
+                    gains.append(o["id"])
+                elif r["baseline"] not in ("pass", "fail"):
+                    holds.append(f"{o['id']}：舊版成品無法驗證")
             detail["outputs"].append(r)
             if status == "fail":
                 failures.append(f"成品不合格：{o['id']}（{note}）")
@@ -479,22 +555,41 @@ def check(locked, baseline, candidate, state=None, root=None, approvals=None,
         for m in items(c, "metrics"):
             old_value, old_log = measure(m, baseline, allow)
             new_value, new_log = measure(m, candidate, allow)
-            r = {"id": m["id"], "old": old_value, "new": new_value}
-            detail["metrics"].append({**r, "log": old_log + new_log})
+            peak = progress["peaks"].get(m["id"], old_value)
+            r = {"id": m["id"], "old": old_value, "best": peak, "new": new_value}
+            detail["metrics"].append(r | {"old_log": old_log, "new_log": new_log})
             if old_value is None or new_value is None:
                 holds.append(f"量不到數字：{m['id']}")
                 continue
-            gain = new_value - old_value if m["better"] == "higher" else old_value - new_value
+            direction = 1 if m["better"] == "higher" else -1
+            old_value = (max if direction == 1 else min)(peak, old_value)
+            detail["metrics"][-1]["best"] = r["best"] = old_value
+            result.setdefault("metrics", []).append(r)
+            if "target" in m and direction * (new_value - m["target"]) < 0:
+                failures.append(f"未達必要門檻：{m['id']}")
+            gain = direction * (new_value - old_value)
+            # 沒指定絕對門檻的目標，至少要維持相對原始版的最小改善。
+            if (m.get("role", "goal") == "goal" and "target" not in m
+                    and direction * (new_value - r["old"]) < m["min_gain"]):
+                unmet.append(f"未達原始改善要求：{m['id']}")
             if gain < -m.get("max_loss", 0):
                 failures.append(f"變差：{m['id']}（{old_value} → {new_value}）")
             elif m.get("role", "goal") == "goal" and gain >= m["min_gain"]:
                 gains.append(m["id"])
         required = c.get("required_tasks", [])
-        if required:
-            need(state is not None, "契約有 required_tasks，要提供 --state")
+        if required or c.get("plan"):
+            need(state is not None, "契約有計畫，要提供 --state")
         if state is not None:
+            result["state"] = digest(state)
             result["tasks"] = report = inspect_tasks(state, root)
+            if c.get("plan"):
+                if {t["id"]: t.get("deps", []) for t in state["tasks"]} != c["plan"]:
+                    failures.append("任務或依賴與鎖定計畫不符")
+                if Path(root).resolve() != Path(candidate).resolve():
+                    holds.append("鎖定計畫需使用候選目錄內的任務證據")
             holds += [f"必要任務未過：{i}" for i in required if i not in report["accepted"]]
+        if digest(tree(baseline)) != locked["baseline"]:
+            holds.append("驗收途中原始基準被改動")
         if tree(candidate) != before:
             holds.append("驗收途中候選版被改動")
 
@@ -503,16 +598,14 @@ def check(locked, baseline, candidate, state=None, root=None, approvals=None,
         result["decision"], result["reasons"] = "reject", failures + holds
     elif holds:
         result["reasons"] = holds
+    elif unmet:
+        result.update(decision="no_gain", reasons=unmet)
+    elif recheck:
+        result.update(decision="no_gain", reasons=["重驗最佳候選通過，沒有新改善"], reverified=True)
     elif gains:
         result["decision"] = "accept_candidate"
     else:
         result["decision"], result["reasons"] = "no_gain", ["沒有量到進步"]
-    if attempts:
-        failed = sorted(x.split("（")[0] for x in failures)
-        line = {"strategy": strategy, "lock": lock_id, "candidate": new,
-                "decision": result["decision"], "failure": failed}
-        with open(attempts, "a", encoding="utf-8") as f:
-            f.write(json.dumps(line, ensure_ascii=False) + "\n")
     return result, detail
 
 
@@ -550,6 +643,161 @@ def commit(path, new_state, expected, reads=None, root=None):
     return digest(new_state)
 
 
+def progress_path(path):
+    return Path(str(path) + ".progress.json")
+
+
+def initial(locked):
+    return {"lock": digest(locked), "baseline": locked["baseline"], "best": locked["baseline"],
+            "current": locked["baseline"], "peaks": {}, "attempts": [], "adoptions": []}
+
+
+def snapshot(book):
+    return {k: book[k] for k in ("lock", "baseline", "current", "best", "peaks")} | {
+        "rounds": len(book["attempts"]), "last": book["attempts"][-1] if book["attempts"] else None}
+
+
+def read_book(path, locked):
+    book = read_json(path)
+    need(book["lock"] == digest(locked) and book["baseline"] == locked["baseline"],
+         "進度與鎖定版本不一致")
+    rows = book["attempts"]
+    wins = [r for r in rows if r["decision"] == "accept_candidate"]
+    need(book["best"] == (wins[-1]["candidate"] if wins else book["baseline"]), "歷史最佳紀錄不一致")
+    need(book["peaks"] == (wins[-1]["peaks"] if wins else {}), "最佳指標紀錄不一致")
+    if wins:
+        last = wins[-1]
+        receipt = Path(str(path) + ".reports") / last["report"]
+        need(file_sha(receipt) == last["report_sha256"], "最佳候選驗收報告已失效")
+    need(book["current"] == (book["adoptions"][-1]["candidate"] if book["adoptions"]
+                             else book["baseline"]), "採用紀錄不一致")
+    return book
+
+
+def preview(book, locked, path, candidate, state_path):
+    """Read-only handoff. A matching snapshot never skips a required release check."""
+    info = snapshot(book)
+    contract = locked["contract"]
+    info["goal"] = contract["goal"]
+    info["done_when"] = contract["done_when"]
+    if candidate:
+        fp = digest(tree(candidate))
+        info.update(candidate=fp, matches_best=fp == book["best"],
+                    matches_current=fp == book["current"])
+    if state_path:
+        need(candidate and contract.get("plan"), "檢視任務需要 --candidate 及已鎖定的 plan")
+        state = read_json(state_path)
+        tasks = inspect_tasks(state, candidate)
+        need({t["id"]: t.get("deps", []) for t in state["tasks"]} == contract["plan"],
+             "任務或依賴與鎖定計畫不符")
+        info.update(state=digest(state), tasks=tasks)
+        info["remaining"] = sorted(set(contract.get("required_tasks", [])) - set(tasks["accepted"]))
+    wins = [row for row in book["attempts"] if row["decision"] == "accept_candidate"]
+    if wins:
+        last = wins[-1]
+        receipt = Path(str(path) + ".reports") / last["report"]
+        info["best_report"] = str(receipt)
+    return info
+
+
+def record(book, result, detail, strategy, path, locked):
+    if result["decision"] == "accept_candidate":
+        book["best"] = result["candidate"]
+        values = {r["id"]: r for r in result.get("metrics", [])}
+        for m in items(locked["contract"], "metrics"):
+            row = values[m["id"]]
+            best = max if m["better"] == "higher" else min
+            book["peaks"][m["id"]] = best(row["best"], row["new"])
+    result.update(best=book["best"], current=book["current"], baseline=book["baseline"])
+    line = {k: result[k] for k in ("lock", "candidate", "decision", "reasons", "seconds", "test_cases")}
+    # 僅將有實際拒絕原因的輪次用作重複失敗判斷。
+    line.update(reverified=result.get("reverified", False), strategy=strategy,
+                failure=sorted(x.split("（")[0] for x in result["reasons"]),
+                gains=result.get("gains", []), against=result.get("against", book["best"]))
+    if "tasks" in result:
+        line["state"] = result["state"]
+        tasks = result["tasks"]
+        line.update(accepted=len(tasks["accepted"]), total=tasks["total"], next=tasks["next"])
+    if result["decision"] == "accept_candidate":
+        line["peaks"] = book["peaks"].copy()
+    report_dir = Path(str(path) + ".reports")
+    report_dir.mkdir(exist_ok=True)
+    report = report_dir / (uuid.uuid4().hex + ".json")
+    result["report"] = str(report)
+    write_json(report, {**result, **detail})
+    line.update(report=report.name, report_sha256=file_sha(report))
+    book["attempts"].append(line)
+    write_json(path, book)
+
+
+def session(a):
+    locked = open_lock(a.locked)
+    need(text(a.expect_lock), "需用 --expect-lock 提供獨立保存的鎖定編號")
+    if digest(locked) != a.expect_lock:
+        show({"decision": "reject", "reasons": ["鎖定檔跟擁有者保存的編號不同"]})
+        return EXIT["reject"]
+    path = progress_path(a.locked)
+    if a.action == "check":
+        if a.report:
+            need(Path(a.report).resolve() != Path(str(path) + ".reports").resolve(), "報告路徑衝突")
+        need(text(a.strategy), "策略名稱不可空白")
+        for root in (a.baseline, a.candidate):
+            for f in (a.locked, path, str(path) + ".reports", a.approvals, a.report):
+                if f:
+                    outside(f, root, "驗收紀錄")
+        if a.report:
+            need(not Path(a.report).exists(), "驗收報告已存在，請另存")
+        if a.state and locked["contract"].get("plan"):
+            outside(a.state, a.candidate, "狀態檔")
+    need(not path.is_symlink() and not Path(str(path) + ".reports").is_symlink(), "請使用實體進度路徑")
+    if a.candidate:
+        outside(path, a.candidate, "驗收進度")
+    with exclusive(path):
+        book = read_book(path, locked)
+        if a.action == "status":
+            show(preview(book, locked, path, a.candidate, a.state))
+            return 0
+        if a.action == "adopt":
+            candidate = digest(tree(a.candidate))
+            need(candidate == book["best"] and candidate != book["current"], "只能登記尚未採用的最佳候選")
+            need(a.expected == book["current"], "現行版已變動，請重讀")
+            last = book["attempts"][-1]
+            need((last["decision"] == "accept_candidate" or last.get("reverified"))
+                 and last["candidate"] == candidate,
+                 "最後一輪沒有通過，先重驗")
+            if "state" in last:
+                need(a.state and digest(read_json(a.state)) == last["state"], "任務狀態缺失或已變更")
+            report = Path(str(path) + ".reports") / last["report"]
+            need(file_sha(report) == last["report_sha256"], "驗收報告已失效")
+            book["adoptions"].append({"candidate": candidate, "previous": book["current"],
+                                      "round": len(book["attempts"])})
+            book["current"] = candidate
+            write_json(path, book)
+            show(snapshot(book))
+            return 0
+        started = time.monotonic()
+        state = read_json(a.state) if a.state else None
+        root = a.root or (a.candidate if locked["contract"].get("plan") else
+                          Path(a.state).parent if a.state else None)
+        approvals = read_json(a.approvals) if a.approvals else None
+        result, detail = check(locked, a.baseline, a.candidate, state, root, approvals,
+                               progress=book, strategy=a.strategy)
+        for filename, original in ((a.state, state), (a.approvals, approvals), (a.locked, locked)):
+            if filename:
+                need(digest(read_json(filename)) == digest(original), "驗收依據在執行期間變更")
+        result["seconds"] = round(time.monotonic() - started, 4)
+        result["test_cases"] = sum(t["cases"] for t in detail["tests"])
+        result["strategy"] = a.strategy
+        if approvals:
+            detail["approvals"] = approvals
+        if a.report:
+            need(not Path(a.report).exists(), "驗收報告已存在")
+            write_json(a.report, {**result, **detail})
+        record(book, result, detail, a.strategy, path, locked)
+        show(result)
+        return EXIT[result["decision"]]
+
+
 # ---------- 指令 ----------
 
 def show(obj):
@@ -570,10 +818,18 @@ def main(argv=None):
     p.add_argument("--candidate", required=True)
     p.add_argument("--expect-lock", help="擁有者自己保存的鎖定編號")
     p.add_argument("--state")
-    p.add_argument("--root", help="證據檔所在資料夾，預設是狀態檔的位置")
+    p.add_argument("--root", help="已鎖計畫使用候選目錄，其餘預設為狀態檔所在目錄")
     p.add_argument("--approvals", help="人看過的紀錄")
     p.add_argument("--strategy", default="default", help="這次用的方法名稱")
     p.add_argument("--report", help="完整紀錄要存到哪個檔案")
+    for name in ("status", "adopt"):
+        p = sub.add_parser(name)
+        p.add_argument("locked")
+        p.add_argument("--expect-lock")
+        p.add_argument("--state")
+        p.add_argument("--candidate", required=name == "adopt")
+        if name == "adopt":
+            p.add_argument("--expected", required=True, help="上次讀到的 current 編號")
     p = sub.add_parser("tasks", help="核對任務樹")
     p.add_argument("state")
     p.add_argument("--root")
@@ -589,29 +845,19 @@ def main(argv=None):
             outside(a.out, a.baseline, "鎖定檔")
             need(not Path(a.out).exists(), "鎖定檔已存在。要改契約請另存新檔，保留舊的")
             locked = lock(read_json(a.contract), a.baseline)
-            write_json(a.out, locked)
+            path = progress_path(a.out)
+            need(not path.is_symlink() and not Path(a.out).is_symlink(), "不可使用捷徑")
+            with exclusive(path):
+                need(not path.exists() and not Path(a.out).exists(), "進度已存在，請沿用原鎖定檔")
+                write_json(a.out, locked)
+                write_json(path, initial(locked))
             loose = sorted({x for row in commands(locked["contract"]) for x in row["cmd"]
                             if (Path(a.baseline) / x).is_file() and x not in locked["guarded"]})
             show({"lock": digest(locked), "guarded": list(locked["guarded"]),
                   "used_but_not_guarded": loose})
             return 0
-        if a.action == "check":
-            for path, what in ((a.locked, "鎖定檔"), (a.approvals, "看過的紀錄"), (a.report, "紀錄")):
-                if path:
-                    outside(path, a.candidate, what)
-            locked = open_lock(a.locked)
-            if a.expect_lock and digest(locked) != a.expect_lock:
-                show({"decision": "reject", "reasons": ["鎖定檔跟擁有者保存的編號不同"]})
-                return EXIT["reject"]
-            state = read_json(a.state) if a.state else None
-            root = a.root or (Path(a.state).parent if a.state else None)
-            result, detail = check(locked, a.baseline, a.candidate, state, root,
-                                   read_json(a.approvals) if a.approvals else None,
-                                   str(a.locked) + ".attempts.jsonl", a.strategy)
-            if a.report:
-                write_json(a.report, {**result, **detail})
-            show(result)
-            return EXIT[result["decision"]]
+        if a.action in ("check", "status", "adopt"):
+            return session(a)
         if a.action == "tasks":
             state = read_json(a.state)
             result = inspect_tasks(state, a.root or Path(a.state).parent)
@@ -620,7 +866,7 @@ def main(argv=None):
         show({"state": commit(a.state, read_json(a.new), a.expected,
                               read_json(a.reads) if a.reads else None, a.root)})
         return 0
-    except (Problem, OSError) as e:
+    except (ValueError, OSError, TypeError, KeyError, AttributeError, csv.Error, OverflowError) as e:
         show({"decision": "blocked", "reasons": [str(e)]})
         return EXIT["blocked"]
 

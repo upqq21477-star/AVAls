@@ -1,13 +1,48 @@
 {
-  "schema_version": 4,
+  "schema_version": 5,
   "goal": "修正折扣大於總價時出現負數",
-  "done_when": ["總價不會小於 0", "原本的計算結果不變"],
-  "ask_owner": ["上線", "改測試"],
-  "limits": ["不裝新套件"],
+  "done_when": {
+    "折扣超過總價時歸零": [
+      "負數錯誤"
+    ],
+    "保留原計算結果": [
+      "原有功能"
+    ]
+  },
+  "ask_owner": [
+    "上線",
+    "改測試"
+  ],
+  "limits": [
+    "不裝新套件"
+  ],
   "tests": [
-    {"id": "原有功能", "cmd": ["{python}", "-m", "unittest", "tests.test_price.Existing"],
-     "files": ["tests"], "min_cases": 2},
-    {"id": "負數錯誤", "cmd": ["{python}", "-m", "unittest", "tests.test_price.Bug"],
-     "files": ["tests"], "fixes": true}
+    {
+      "id": "原有功能",
+      "cmd": [
+        "{python}",
+        "-m",
+        "unittest",
+        "tests.test_price.Existing"
+      ],
+      "files": [
+        "tests"
+      ],
+      "min_cases": 2
+    },
+    {
+      "id": "負數錯誤",
+      "cmd": [
+        "{python}",
+        "-m",
+        "unittest",
+        "tests.test_price.Bug"
+      ],
+      "files": [
+        "tests"
+      ],
+      "fixes": true,
+      "expected_failure": "AssertionError: -40 != 0"
+    }
   ]
 }

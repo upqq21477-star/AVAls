@@ -1,11 +1,34 @@
 {
-  "schema_version": 4,
+  "schema_version": 5,
   "goal": "讓住戶一看就知道哪天停水",
-  "done_when": ["寫出日期和時間", "擁有者看過覺得可以"],
-  "ask_owner": ["張貼或發送"],
+  "done_when": {
+    "寫出日期和時間": [
+      "必要資訊"
+    ],
+    "擁有者確認語意": [
+      "讀起來通順"
+    ]
+  },
+  "ask_owner": [
+    "張貼或發送"
+  ],
   "outputs": [
-    {"id": "必要資訊", "path": "notice.md", "checker": "text",
-     "contains": ["日期：", "時間："], "forbids": ["近期"]},
-    {"id": "讀起來通順", "path": "notice.md", "checker": "human"}
+    {
+      "id": "必要資訊",
+      "path": "notice.md",
+      "checker": "text",
+      "contains": [
+        "日期：",
+        "時間："
+      ],
+      "forbids": [
+        "近期"
+      ]
+    },
+    {
+      "id": "讀起來通順",
+      "path": "notice.md",
+      "checker": "human"
+    }
   ]
 }

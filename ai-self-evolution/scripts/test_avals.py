@@ -33,16 +33,19 @@ class Base(unittest.TestCase):
         return p.returncode, json.loads(p.stdout)
 
     def lock(self, ok=True):
-        self.locked.unlink(missing_ok=True)
+        self.locked = self.d / ("locked-%s.json" % len(list(self.d.glob("locked-*.json"))))
         c = self.d / "contract.json"
         c.write_text(json.dumps(self.contract), encoding="utf-8")
         code, out = self.cli("lock", c, "--baseline", self.old, "--out", self.locked)
         self.assertEqual(code, 0 if ok else 2, out)
+        self.lock_id = out.get("lock")
         return out
 
     def check(self, expected, *extra, lock=True):
         if lock:
             self.lock()
+        if "--expect-lock" not in extra:
+            extra += ("--expect-lock", self.lock_id)
         code, out = self.cli("check", self.locked, "--baseline", self.old,
                              "--candidate", self.new, *extra)
         self.assertEqual((out["decision"], code), (expected, avals.EXIT[expected]), out)
@@ -101,6 +104,7 @@ class Code(Base):
     def test_lock_swapped(self):
         real = self.lock()["lock"]
         self.contract["tests"].pop(0)
+        self.contract["done_when"].pop("保留原計算結果")
         self.lock()
         self.check("reject", "--expect-lock", real, lock=False)
 
@@ -193,6 +197,7 @@ class Code(Base):
 
     def test_no_way_to_show_gain(self):
         self.contract["tests"].pop()
+        self.contract["done_when"].pop("折扣超過總價時歸零")
         self.lock(ok=False)
 
     @unittest.skipIf(os.name == "nt", "Windows 建捷徑要另外授權")
@@ -264,7 +269,7 @@ class Article(Base):
 
     def approve(self, candidate):
         p = self.d / "approvals.json"
-        p.write_text(json.dumps({"candidate": candidate, "approved": ["讀起來通順"]}), encoding="utf-8")
+        p.write_text(json.dumps({"lock": self.lock_id, "against": avals.digest(avals.tree(self.old)), "candidate": candidate, "approved": ["讀起來通順"]}), encoding="utf-8")
         return "--approvals", p
 
     def test_waits_for_person(self):
@@ -272,12 +277,12 @@ class Article(Base):
 
     def test_person_approved(self):
         fp = self.check("blocked")["candidate"]
-        self.check("accept_candidate", *self.approve(fp))
+        self.check("accept_candidate", *self.approve(fp), lock=False)
 
     def test_approval_does_not_carry_over(self):
         approved = self.approve(self.check("blocked")["candidate"])
         self.write("notice.md", (self.new / "notice.md").read_text(encoding="utf-8") + "\n改一句\n")
-        self.check("blocked", *approved)
+        self.check("blocked", *approved, lock=False)
 
 
 class Tasks(Base):
@@ -293,6 +298,9 @@ class Tasks(Base):
             dict(id="b", deps=["a"], state="accepted", evidence=ev),
             dict(id="c", deps=[], state="accepted", evidence=ev),
             dict(id="d", deps=["b", "c"], state="pending")]}
+
+        proof = avals.inspect_tasks({"tasks": self.s["tasks"][:1]}, self.d)["proofs"]["a"]
+        self.s["tasks"][1]["upstream"] = {"a": proof}
 
     def tasks(self, code=0):
         self.state.write_text(json.dumps(self.s), encoding="utf-8")
@@ -327,6 +335,9 @@ class Tasks(Base):
         self.tasks(2)
 
     def test_required_task_blocks_candidate(self):
+        self.contract["plan"] = {t["id"]: t["deps"] for t in self.s["tasks"]}
+        for f in ("log.txt", "source.txt"):
+            shutil.copy(self.d / f, self.new)
         self.contract["required_tasks"] = ["d"]
         self.tasks()
         self.check("blocked", "--state", self.state)

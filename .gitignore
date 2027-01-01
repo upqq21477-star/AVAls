@@ -1,3 +1,5 @@
 __pycache__/
 *.attempts.jsonl
 *.lock
+*.progress.json
+*.progress.json.reports/

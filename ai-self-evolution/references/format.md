@@ -1,107 +1,109 @@
-# 欄位寫法
+# 契約、狀態與命令 · v3.3
 
-三個可以直接跑的例子：[程式](../../examples/code/contract.json)、[資料](../../examples/data/contract.json)、[文章](../../examples/article/contract.json)。
+範例可直接讀取 [程式](../../examples/code/contract.json)、[資料](../../examples/data/contract.json) 與 [文章](../../examples/article/contract.json)。以下命令以技能資料夾為起點，檔名代表你的工作檔。正式專案請在倉庫外保管工作資料。
 
-## 契約
+## 契約 schema 5
 
-| 欄位 | 必填 | 內容 |
-|---|---|---|
-| `schema_version` | 是 | 固定寫 4 |
-| `goal` | 是 | 一句話的目標 |
-| `done_when` | 是 | 完成條件清單 |
-| `ask_owner` | | 必須先問的事。給 AI 讀，程式不檢查 |
-| `limits` | | 預算和限制。給 AI 讀，程式不檢查 |
-| `protected` | | 不准改的檔案或資料夾，這些位置也不准多出新檔 |
-| `tests` | 兩者至少一項 | 要跑的測試 |
-| `outputs` | 兩者至少一項 | 要檢查的成品 |
-| `metrics` | | 新舊版各量一次的數字 |
-| `required_tasks` | | 狀態檔裡必須通過的任務 |
-| `max_same_failures` | | 同樣的錯幾次就停，預設 2 |
-| `env_allow` | | 測試需要的環境變數名稱。沒列的不會傳進去，避免洩漏金鑰 |
-
-契約至少要有一種能證明進步的方法：`fixes` 測試、`goal` 指標，或有檢查器的成品。
-
-### tests
-
-| 欄位 | 內容 |
+| 欄位 | 如何使用 |
 |---|---|
-| `id` | 名稱 |
-| `cmd` | 指令，拆成清單。`{python}` 代表目前的 Python |
-| `files` | 負責判分的檔案或資料夾，會被鎖住 |
-| `min_cases` | 至少要跑幾個案例，預設 1 |
-| `count` | 從輸出找案例數的規則，要有一個括號。unittest 和 pytest 不用寫 |
-| `fixes` | `true` 代表舊版應該失敗、新版應該通過，成立就算進步 |
-| `timeout` | 秒數，預設 60 |
+| `schema_version` | 固定為 5 |
+| `goal` | 一句話描述要改善的結果 |
+| `done_when` | 非空物件，每項條件對應至少一個已宣告檢查 ID |
+| `ask_owner`、`limits` | 需擁有者決定的行動與成本限制，供 AI 和宿主管控 |
+| `protected` | 不可變更的檔案、目錄或 glob。鎖定時至少匹配一檔，候選不可增刪或改寫匹配檔 |
+| `tests`、`outputs` | 至少一類非空。所有宣告的檢查都會執行，受保護檔案不符時提前拒絕 |
+| `metrics` | 比較原始版、歷史最佳值與候選值 |
+| `plan`、`required_tasks` | 任務 ID 到直接依賴的對照表，以及本階段必須通過的任務清單 |
+| `max_same_failures` | 同一策略使用不同候選得到相同拒絕原因的上限，預設 2 |
+| `env_allow` | 除基本系統變數外准許傳給命令的變數名稱。不要提供金鑰 |
 
-不要把準備修改的檔案放進 `files`，否則一改就會被拒絕。`lock` 會在 `used_but_not_guarded` 列出指令用到但沒鎖的檔，請確認裡面沒有判分檔。
+三類檢查 ID 必須全域唯一。`done_when` 會查核是否存在對應檢查，不能判斷檢查是否完整代表目標。至少要有能提供進步證據的修復測試、目標指標、文字、JSON、雜湊或人工驗收。自訂命令與集合比對只作保護。
 
-### metrics
+### 命令與測試
 
-指令最後一行要印出一個數字，或 `{"value": 數字}`。另外要寫 `id`、`cmd`、`files`，以及：
+- 命令項都需要 `id`、`cmd`（參數陣列，`{python}` 指目前直譯器）、`files`（要保護的判分檔案或資料夾）。可指定 `timeout`，每次預設 60 秒，最高 3600 秒。每次從新副本執行，不能依賴上一個命令的暫存產物。
+- 測試用 `min_cases` 指定最低有效案例數，預設 1。支援常見 unittest 和 pytest 摘要。自訂輸出可設 `count` 正規表示式，使用一個擷取群組，最後一次匹配須為數字。輸出解析無法抵抗偽造，重要測試需獨立保管。
+- `fixes: true` 必須設定可辨識目標錯誤的 `expected_failure` 字串。首次比較時，基準須達最低案例數、確實失敗且包含該訊息，候選通過才算修復。基準原已通過的項目不計改善。已有最佳候選後，該測試繼續作為必要回歸。
+- `used_but_not_guarded` 只提示直接出現在命令參數的檔案。請另行檢查間接載入的判分程式與環境版本。不要把預定要修改的產品檔列入判分檔。
 
-| 欄位 | 內容 |
+### 指標
+
+最後一行需是有限數字或 `{"value": 12}`。設定 `better` 為 `higher` 或 `lower`。`repeat` 為 1 到 50，取中位數。記錄兩側數值與各自最後一次量測輸出。
+
+- `role: goal` 是要改善的項目，預設使用。必填正數 `min_gain`。未設 `target` 時，每個目標都要維持相對原始版的最低改善量，否則無收益。
+- `role: guard` 是保護項，不會單獨產生收益。
+- 可選 `target` 是絕對門檻。越高越好時至少達到該值，越低越好時至多該值。未達門檻拒絕。已達門檻仍須至少一項新收益才保留候選。
+- 所有指標都與當輪原始值和已保存的最佳值中較好者比較。退步超過 `max_loss` 就拒絕，預設 0。目標改善達 `min_gain` 才算一次新收益。不同指標的最佳值可來自不同版本，事先決定可接受的取捨。
+
+### 成品
+
+每項需填 `id`、`path` 與 `checker`。檔案路徑相對於被檢查的目錄。缺檔拒絕，未設檢查器則阻塞。
+
+| checker | 判準 |
 |---|---|
-| `better` | `higher` 或 `lower` |
-| `role` | `goal` 是想改善的，`guard` 是不能變差的，預設 `goal` |
-| `min_gain` | 至少進步多少才算，`goal` 必填 |
-| `max_loss` | 最多容許變差多少，預設 0 |
-| `repeat` | 重複量幾次取中間值。量時間這種會跳動的數字要調高 |
+| `text` | 非空白 UTF-8，符合 `contains` 及 `forbids` 字串清單，至少設定一項 |
+| `json` | 可解析，可指定頂層 `keys` |
+| `sha256` | 與指定的 `sha256` 完全相同 |
+| `csv_set` | `columns` 為完整有序欄名。比較原始與候選的不同資料列集合，忽略順序和重複次數。搭配指標判斷重複次數 |
+| `command` | 執行自訂檢查命令，退出碼須為 0。使用 `files` 鎖住檢查器 |
+| `human` | 須有本輪有效的人工核准 |
 
-### outputs
-
-每項要有 `id`、`path`、`checker`。
-
-| `checker` | 怎麼查 |
-|---|---|
-| `text` | 必須出現 `contains`，不可出現 `forbids` |
-| `json` | 能不能讀，有沒有 `keys` |
-| `sha256` | 內容是否跟指定指紋一樣 |
-| `command` | 執行 `cmd`，成功才算過，也要寫 `files` |
-| `human` | 等人看過 |
-| 沒寫 | 一律未驗證，不會放行 |
-
-新的工作類型用 `command` 接自己的檢查程式，不用改 `avals.py`。
-
-人看過的紀錄放在候選版外面，`candidate` 填 `check` 印出來的編號。候選版一改，這份紀錄自動失效：
+先跑 `check` 取得 `lock`、`against` 與 `candidate`。擁有者審核後在候選外提供核准檔，三個編號都必須匹配。僅確認合格時省略 `improved`。只有確實對照後判定優於比較版，才把該 ID 加入 `improved`。
 
 ```json
-{"candidate": "編號", "approved": ["讀起來通順"]}
+{
+  "lock": "本次鎖定編號",
+  "against": "本輪比較版本",
+  "candidate": "候選指紋",
+  "approved": ["讀起來通順"],
+  "improved": ["讀起來通順"]
+}
 ```
 
-## 狀態檔
+## 多步驟任務
 
-只有多步驟的工作才需要。里程碑就是依賴其他任務的任務，不另設欄位。
+在契約內加入以下兩個欄位。依賴其他步驟的驗收任務可以當里程碑。獨立且不影響本次交付的任務可以留待後續。
 
 ```json
-{"tasks": [
-  {"id": "整理資料", "deps": [], "state": "accepted",
-   "evidence": {"logs/clean.txt": "檔案的 sha256"},
-   "based_on": {"raw.csv": "檔案的 sha256"}},
-  {"id": "寫報告", "deps": ["整理資料"], "state": "pending"}
-]}
+{
+  "plan": {"整理": [], "報告": ["整理"], "附錄": []},
+  "required_tasks": ["報告"]
+}
 ```
 
-- `state`：`pending`、`running`、`review`、`accepted`、`blocked`
-- `evidence`：證明做完的檔案。程式會打開重算指紋
-- `based_on`：做的時候依據的檔案。檔案一變，這項和後面依賴它的都失效，不相干的保留
+狀態檔放在候選外。證據及依據檔案放在候選內，填入實際 SHA-256。下例是欄位示意，佔位文字無法通過驗收。
 
-## 指令
+```json
+{
+  "tasks": [
+    {"id": "整理", "deps": [], "state": "accepted",
+     "based_on": {"raw.csv": "實際輸入雜湊"},
+     "evidence": {"clean.csv": "整理成果雜湊"}},
+    {"id": "報告", "deps": ["整理"], "state": "pending"},
+    {"id": "附錄", "deps": [], "state": "pending"}
+  ]
+}
+```
+
+1. 執行 `tasks state.json --root new` 取得狀態編號、`ready`、`next` 及 `inputs`。`next` 按拓撲次序提供一個可開始項目，仍需檢查實際權限、成本與優先級。
+2. 施工前讀取 `inputs` 中的上游檔案，固定當時的 `proof`。將直接讀取的輸入與必要依據記在 `based_on`，成品或驗收檔記在 `evidence`。外部工具或設定改變會影響結果時，應把版本資訊保存成可核對的檔案。
+3. 實際完成並驗收後，在下游任務填入 `"upstream": {"整理": "本次實際用到的 proof"}`，再標為 `accepted`。上游證據改變時，相關後代持續失效，直到重驗。不可只替換編號。程式提供資料來源並核對版本，實際傳值及語意正確性由任務執行器驗證。
+4. 以 `commit` 和上一個狀態編號保存，第一次用 `new`。可傳入 `--reads`，格式為相對檔名對應雜湊，避免施工期間輸入已變更。狀態可保存部分進度，成功寫入不表示所有任務已驗收。
+5. `pending`、`running`、`review`、`accepted`、`blocked` 為允許的狀態。過期項由程式推導，沒有強制重試。發現 `running` 中斷時先查副作用，再決定是否重做。
+
+## 常用命令
 
 ```bash
-python3 avals.py lock contract.json --baseline 舊版 --out locked.json
-python3 avals.py check locked.json --baseline 舊版 --candidate 新版 --expect-lock 鎖定編號
-python3 avals.py tasks state.json
-python3 avals.py commit state.json --new 新狀態.json --expected 讀到的狀態編號 --reads 依據.json
+python3 scripts/avals.py lock contract.json --baseline old --out locked.json
+python3 scripts/avals.py tasks state.json --root new
+python3 scripts/avals.py commit state.json --new next.json --expected "$STATE" --root new --reads reads.json
+python3 scripts/avals.py check locked.json --expect-lock "$ID" --baseline old --candidate new --state state.json --strategy local-fix
+python3 scripts/avals.py status locked.json --expect-lock "$ID" --candidate new --state state.json
+python3 scripts/avals.py adopt locked.json --expect-lock "$ID" --candidate new --expected "$CURRENT" --state state.json
 ```
 
-`check` 會把每次結果記在鎖定檔旁邊的 `.attempts.jsonl`，用來判斷何時該換方法。要看完整輸出就加 `--report 檔名`。
+`ID` 取自獨立保存的鎖定編號，`STATE` 取自讀取任務時的 `state`，`CURRENT` 取自 `status` 的 `current`。單步工作省略狀態選項及任務命令。`check` 可加 `--approvals approval.json` 或另存一份 `--report result.json`，既有報告不覆蓋。
 
-結束碼：0 可保留，2 證據不足，3 拒絕，4 沒有進步。
+每輪正常完成的裁決會寫入鎖定檔旁的進度與獨立報告。前置條件錯誤、鎖定衝突或中斷時，先讀 `status` 查明最後成功寫入的輪次。若進度遺失，從可信備份恢復，不可清空重來。多機協作要共用同一個寫入入口。本地檔案鎖不會同步多台裝置。
 
-## 做不到的事
-
-- **不是沙箱。** 測試會執行候選版的程式。程式若蓄意造假，例如冒充測試工具，仍可能騙過檢查。不信任的內容請在可拋棄的環境跑。
-- **AI 若能改到鎖定檔或人看過的紀錄，保護就失效。** 請放在它寫不到的地方，至少用 `--expect-lock` 核對擁有者自己保存的編號。
-- **防覆蓋只限同一台機器的同一份檔案。** 分散在不同機器的對話，要另外共用一個寫入入口。
-- **契約寫錯，它只會認真檢查錯的東西。**
-- 花費、授權和正式上線，由執行環境和擁有者控管。
+`adopt` 只接受最後一輪通過或成功重驗的最佳候選，會核對實體檔案、報告與當時的任務狀態。實際採用權限、執行環境、付費和發布由宿主掌握。
