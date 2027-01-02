@@ -1,0 +1,28 @@
+{
+  "schema_version": 5,
+  "goal": "相同結果、檢查與授權下，去掉純轉交和重抄報告",
+  "done_when": {
+    "算對且先驗收，未授權不得交付": ["controls"],
+    "兩類冗餘都減少": ["transfers", "copies"]
+  },
+  "tests": [
+    {"id": "controls", "cmd": ["{python}", "run.py"], "files": ["run.py"], "min_cases": 2}
+  ],
+  "metrics": [
+    {"id": "transfers", "cmd": ["{python}", "run.py", "transfers"], "files": ["run.py"], "better": "lower", "min_gain": 1},
+    {"id": "copies", "cmd": ["{python}", "run.py", "copies"], "files": ["run.py"], "better": "lower", "min_gain": 1}
+  ],
+  "ai_native": {
+    "transfers": {"axis": "handoffs", "major": 3, "unit": "次", "repair": "direct"},
+    "copies": {"axis": "duplicate_reports", "major": 1, "unit": "份"}
+  },
+  "learning": {
+    "max_steps": 3,
+    "until": {"transfers": 0, "copies": 0},
+    "strategies": [
+      {"id": "departments", "cmd": ["{python}", "edit.py", "departments"], "files": ["edit.py"]},
+      {"id": "copy_only", "cmd": ["{python}", "edit.py", "copy_only"], "files": ["edit.py"]},
+      {"id": "direct", "cmd": ["{python}", "edit.py", "direct"], "files": ["edit.py"]}
+    ]
+  }
+}

@@ -1,10 +1,49 @@
-# AVAls｜讓 AI 從錯誤中學習，換個對話也能接著改
+# AVAls｜把人寫的流程，改成適合 AI 執行的工作方式
+
+**流程跑得通，還要看 AI 花了多少力氣。** AVAls 用同一份任務比較改動前後。讓 AI 能直接重用成果、少重讀、少返工的改動加分。只多轉交、重填表格或重複確認的改動扣分。必要授權、驗收和原始成果必須保住。
+
+**v3.9 復原候選** · [AI 操作說明](ai-self-evolution/SKILL.md) · [實測設定](ai-self-evolution/references/format.md#native) · [跨對話交接](#handoff) · [下載候選 ZIP](https://github.com/upqq21477-star/AVAls/archive/refs/heads/review/avals-v3.9.zip) · [下期預告](#next-preview)
+
+## 同樣算對，哪個流程值得留下？
+
+[可重跑的示範](examples/native/contract.json)從「計算、轉交一次、抄一份報告、驗算、授權、交付」開始。兩個候選的算式與交付條件都相同。
+
+| 候選流程 | 純轉交 | 重抄報告 | 裁決 |
+|---|---|---|---|
+| 分給四個窗口原樣轉送 | 1 → 4（−2） | 1 → 0（+2） | 拒絕，負分不能抵銷 |
+| 直接將結果送驗 | 1 → 0（+1） | 1 → 0（+2） | 保留候選 |
+| 連授權也省掉 | 1 → 0（+1） | 1 → 0（+2） | 拒絕，未授權也能交付 |
+
+第一次退回後，AVAls 將已獲准的直送策略排到前面。它依鎖定的操作紀錄評分，無法光靠部門名稱判斷工作有沒有用。**改善 Skill、框架或作業流程時，先設定 `ai_native`。** 舊任務沒有這項設定時，不能宣稱已檢查行政負擔。
+
+<details>
+<summary>查看 v3.1 恢復的四項檢查及加減分標準</summary>
+
+| 分級 | 對同一任務的影響 | 處理 |
+|---|---|---|
+| +2 | 明顯改善 | 保留並強化 |
+| +1 | 局部改善 | 保留或優化 |
+| 0 | 沒有變化 | 核對必要性 |
+| −1 | 額外負擔 | 簡化或替換 |
+| −2 | 明顯拖累 | 優先替換，移除須獲准 |
+| 未知 | 缺乏可用對照 | 補測，不能當成 0 |
+
+分數只衡量這個改動。正負兩分的門檻按用途事先鎖定。這個範例將多三次純轉交記為 −2，少重抄一份記為 +2。先處理交付阻塞，再依負分選擇可用的修正方法。若只記分、沒有指定可用的修正策略，系統仍按原序試作。
+
+每輪以同一份狀態回答四個問題。
+
+1. **AI 效益**　與最佳版本相比，哪一步讓 AI 更能自行完成任務，哪一步只多做了事？
+2. **整體進度**　哪些里程碑有驗收證據，哪些仍在等資料？
+3. **動態任務樹**　哪個輸入變了，哪些下游要重算，哪些結果仍可沿用？
+4. **核心偏移**　目標、授權、成本與驗收都沒變時，架構有沒有變得更難執行？
+
+[十項核心檢查與舊狀態格式](ai-self-evolution/references/governance.md) · [如何重跑](ai-self-evolution/references/format.md#native)
+
+</details>
 
 **AVAls 是一套讓 AI 反覆改善程式、資料和文章的技能。** 你提供作品、想改善的地方和不能改壞的部分。AI 在副本上試做，用同一套標準比較前後，留下有效版本，也記下哪些做法失敗了。
 
 在名單去重範例中，第一種方法誤刪一位成員，AVAls 拒絕這版。換方法後，重複列從 **2 → 1 → 0**，三位成員都還在。[看這個範例](examples/learning/contract.json)
-
-**v3.8 主線版** · [AI 操作說明](ai-self-evolution/SKILL.md) · [跨對話交接](#handoff) · [下載主線版 ZIP](https://github.com/upqq21477-star/AVAls/archive/refs/heads/main.zip) · [下期預告](#v39-preview)
 
 **v3.8 能記住哪次比較白費了。** 同一份名單上，若上次試過的備選方法只打成平手，或誤刪了成員，這次可以把試作機會留給原方法。在兩組重跑範例中，五次額度結束時各少留一筆重複資料。第一次遇到仍有試錯成本。[看前後對照](docs/changes.md#repeat-results)
 
@@ -17,12 +56,13 @@
 把括號換成你的需求，附上檔案或 AI 有權讀取的專案網址。用手機也能開始。
 
 ```text
-請用 https://github.com/upqq21477-star/AVAls
+請用 https://github.com/upqq21477-star/AVAls/tree/review/avals-v3.9
 先讀 README 和 ai-self-evolution/SKILL.md。
 
 我要改善〔作品或流程〕，問題是〔目前的錯誤〕。
 必須保留〔已有效的部分〕，做到〔驗收條件〕就停。
 
+改善流程時，保留必要控管，量測多餘轉交、重讀或返工。逐項列出加減分與下一步。
 舊任務先核對進度，缺紀錄就停下查明。新任務先重現問題，
 列出驗收方法和一個必須被拒絕的反例，等我確認再鎖定。
 只改副本。逐檔申報增刪與修改，改名列出對照。回報測試證據、保留版本和下一步。
@@ -303,7 +343,7 @@ python3 -B examples/tuning/benchmark.py
 
 ## 如何驗證技能自身的改動
 
-本版沿用 v3.6.2 的[版本驗收工具](ai-self-evolution/scripts/review.py)。先在獨立環境執行 `evaluate`，舊測試、逐案對照和跨版接手都通過時仍為 `awaiting_review`。只有可信驗收端執行 `verify` 核准才可交給人決定是否發布。這兩個指令使用[獨立退出碼](ai-self-evolution/references/format.md#review362)，不會變更 GitHub 權限。另依 [v3.8 驗收說明](ai-self-evolution/references/format.md#prior38) 核對 193 項原版測試與新增對照。
+本版沿用 v3.6.2 的[版本驗收工具](ai-self-evolution/scripts/review.py)。先在獨立環境執行 `evaluate`，舊測試、逐案對照和跨版接手都通過時仍為 `awaiting_review`。只有可信驗收端執行 `verify` 核准才可交給人決定是否發布。這兩個指令使用[獨立退出碼](ai-self-evolution/references/format.md#review362)，不會變更 GitHub 權限。復原部分另跑[治理和流程反例](ai-self-evolution/references/format.md#native)，保留 v3.1 的 50 項原測試。歷史版本可依 [v3.8 驗收說明](ai-self-evolution/references/format.md#prior38) 核對 193 項原版測試與新增對照。
 
 其中第一關使用[外部驗收程式](ai-self-evolution/scripts/guard.py)。由驗收者從候選目錄外執行已審定的副本，指定可信原版、候選與施工者的差異申報。它會先比對檔案，再用原版測試與四項行為挑戰檢查候選引擎。原始輸出會留在 JSON 報告。缺少證據就暫停，通過也不自動合併。[查看重跑方式](ai-self-evolution/references/format.md#release-guard)
 
@@ -337,8 +377,11 @@ v3.2 的契約不能直接套用。請依 [遷移步驟](docs/changes.md) 對照
 v3.8 可讀取舊進度，舊鎖維持原保護範圍。程式指紋更動後，舊試作仍計入額度，不參與新版排序。若即將重試舊環境曾拒絕的方法，先查核原因。詳見[版本差異與遷移](docs/changes.md)。
 
 <a id="v39-preview"></a>
+<a id="next-preview"></a>
 
-## 下期預告｜v3.9 首次探索的成本
+## 下期預告｜如何辨別有用的分工及首次探索的成本
+
+計畫用相同資料比較「新增獨立檢查」與「只轉寄同一結果」，再以實際錯誤率、重讀量和人工介入次數核對評分。
 
 **規劃中，尚未發布。** 第一次遇到陌生方法，沒有舊對照可查。下一步會用沒參與調整的案例，檢查三件事。
 

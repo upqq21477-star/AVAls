@@ -1,4 +1,4 @@
-# 契約、狀態與命令 · v3.8
+# 契約、狀態與命令 · v3.9 復原候選
 
 範例可直接讀取 [程式](../../examples/code/contract.json)、[資料](../../examples/data/contract.json) 與 [文章](../../examples/article/contract.json)。以下命令以技能資料夾為起點，檔名代表你的工作檔。正式專案請在倉庫外保管工作資料。
 
@@ -7,6 +7,7 @@
 | 欄位 | 如何使用 |
 |---|---|
 | `schema_version` | 固定為 5 |
+| `ai_native` | 新的 AI 流程優化任務採用[效益量測](#native)。一般任務與未啟用的舊契約維持原裁決 |
 | `goal` | 一句話描述要改善的結果 |
 | `done_when` | 非空物件，每項條件對應至少一個已宣告檢查 ID |
 | `ask_owner`、`limits` | 需擁有者決定的行動與成本限制，供 AI 和宿主管控 |
@@ -328,3 +329,37 @@ python3 -I -B final38/benchmarks/calibration.py --baseline final37 --candidate f
 ```
 
 比較首次與重跑的已用次數、剩餘重複筆數、成員集合與原檔。未經外部簽核及擁有者採用，維持候選。
+
+<a id="native"></a>
+
+## AI 運行效益與行政負擔
+
+從[完整範例](../../examples/native/contract.json)開始。每個鍵引用一項已鎖定的 `metrics`。給量尺、單位及顯著變化門檻，不能填分數。選填的 `repair` 只能引用已授權的試作方法。無自動策略的手動任務省略此欄。
+
+```json
+{
+  "ai_native": {
+    "transfers": {"axis": "handoffs", "major": 3, "unit": "次", "repair": "direct"}
+  }
+}
+```
+
+- 數值越低越好的負擔用 `better: lower`。可用 tokens、tool_calls、time、resources、rework、context、human_effort、handoffs、duplicate_reports、rereads、redundant_confirmations。
+- 數值越高越好的效益用 `better: higher`。可用 correctness、completion、autonomy、execution、stability、recovery、reuse、generality。
+- 每項量測須為有限非負數。相對已保存最佳值與原始基準中較佳的一方，改善為正、退步為負。差距達 `major` 算兩分，未達算一分，完全相同為 0。門檻按專案先訂，範例數字只用於示範。無有效量測給 null，阻塞相關裁決。未執行的檢查也不給分。
+- `check`、`step` 的 `effects` 附原值、最佳值、新值、方向化差值、分數、單位及建議。報告的 `metrics` 留下對應指令輸出。負分直接拒絕，優先於一般的 `max_loss`。全零無收益。至少一項正分且原有驗收和改善門檻都過才保留。必要安全措施用獨立測試保護，不把必要核准算成多餘確認。
+- `advise` 對同一環境和最佳起點的已核對試作拒絕報告排列 `repair_queue`。−2 排在 −1 前面，僅提早試未嘗試且未阻塞的指定方法。原排序記在 `policy.native_repair.previous_choice`。不重開已耗盡的額度，不自動核准重試。手動 `check` 不產生自動試作履歷。
+- 計數依專案提供的可信量測器。請量實際執行的資料流，先用必要檢查及純轉交的反例驗證。此例的 run.py 解讀限定的 route.json 指令並記錄實際轉送、複製次數。無法從任意自然語言自動判讀分工價值。未設定的維度不計分。
+
+在倉庫根目錄重跑流程範例與 v3.1 治理測試。測試使用拋棄式副本。
+
+```bash
+export AVALS_LEDGER_DIR="$(mktemp -d)"
+for suite in native gate governance regression; do
+  python3 -B -m unittest discover -s ai-self-evolution/scripts -p "test_${suite}.py" -v || exit 1
+done
+```
+
+### v3.1 治理相容入口
+
+舊專案在技能目錄執行 `python3 -B scripts/governance.py STATE.json LOCKED.json`。使用外部保管的 schema 3 [契約](contract.example.json)與[狀態](state.example.json)，示例故意阻塞。依[原規格](governance.md)核對十項核心、預算、里程碑、任務依賴及效益證據引用。這個工具不會查證原始檔內容。保留原件，不能將舊分數直接匯入新歷史。新舊格式各自執行，沒有自動轉檔。舊治理未通過時，暫停相關升級。任一工具通過都沒有部署權。

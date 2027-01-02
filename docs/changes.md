@@ -1,5 +1,18 @@
 # 版本差異與遷移
 
+## v3.9 復原候選 · 運行效益重新影響選擇
+
+依 v3.1 封存版 `16a444a` 復原缺少的原始治理與測試檔案，保留 v3.8 主線 `2aecd37` 的試作、經驗、交接及版本驗收。沒有回退整個倉庫。
+
+| 取回項目 | 使用入口 |
+|---|---|
+| 逐項加減分、成本、核心偏移、里程碑、資料依賴、影響範圍 | [原始治理工具](../ai-self-evolution/scripts/governance.py)、[規格與示例](../ai-self-evolution/references/governance.md) |
+| 驗收、阻塞與歷史回歸 | [gate.py](../ai-self-evolution/scripts/gate.py)、[方法](../ai-self-evolution/references/method.md)、三份原測試、[歷史比對](comparison.md) |
+| 十模組、十五項效益和九項交接 | [操作入口](../ai-self-evolution/SKILL.md) |
+| 新增實測分數、負分否決、重排下一步 | [現行契約](../ai-self-evolution/references/format.md#native)、[反例](../ai-self-evolution/scripts/test_native.py) |
+
+舊 schema 3 核對外部提交的分數與證據索引。新 schema 5 有設定 `ai_native` 時才從量測值算分。已有鎖不自動改寫，需變更目標或量尺時先保留歷史及舊基準，經確認另鎖。引擎指紋改變會隔開舊試作排序，已耗額度照算。
+
 <a id="repeat-results"></a>
 
 ## v3.8 主線版 · 相同工作重跑時避免無效對照

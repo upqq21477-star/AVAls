@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""AVAls v3.8 通用驗收：程式自己跑測試、開檔核對、比較新舊版，不採信 AI 自己填的結果。
+"""AVAls v3.9 復原候選｜比對實際測試和成果。設定 ai_native 後逐項評估 AI 運行效益。
 
   lock    鎖定契約（擁有者確認後做一次）
   check   驗收候選版
@@ -40,7 +40,7 @@ STATES = {"pending", "running", "review", "accepted", "blocked"}
 CHECKERS = {"json", "text", "sha256", "command", "human", "csv_set"}
 CONTRACT_KEYS = {"schema_version", "goal", "done_when", "ask_owner", "limits", "protected",
                  "tests", "outputs", "metrics", "required_tasks", "max_same_failures",
-                 "env_allow", "plan", "learning", "require_declared_diff"}
+                 "env_allow", "plan", "learning", "require_declared_diff", "ai_native"}
 
 
 class Problem(ValueError):
@@ -204,6 +204,66 @@ def strategies(policy):
     return variants
 
 
+# Only a measured delta can earn a score. Protect the unit, sign, threshold
+# and optional remedy in the same lock as the evaluator and its inputs.
+COSTS = {"tokens", "tool_calls", "time", "resources", "rework", "context",
+         "human_effort", "handoffs", "duplicate_reports", "rereads", "redundant_confirmations"}
+BENEFITS = {"correctness", "completion", "autonomy", "execution", "stability",
+            "recovery", "reuse", "generality"}
+
+
+def validate_native(rules, metrics, methods):
+    indexed = {m["id"]: m for m in metrics}
+    need(isinstance(rules, dict) and rules and set(rules) <= set(indexed),
+         "ai_native 須引用已鎖定的量測指標")
+    for key, rule in rules.items():
+        need(isinstance(rule, dict) and set(rule) - {"repair"} == {"axis", "major", "unit"},
+             f"{key} 需指定 axis、major、unit，可選填 repair，不接受自評分數")
+        axis = rule["axis"]
+        need(text(axis) and axis in COSTS | BENEFITS and text(rule["unit"])
+             and number(rule["major"]) and rule["major"] > 0, f"{key} 的效益維度、單位或門檻錯誤")
+        need(indexed[key]["better"] == ("lower" if axis in COSTS else "higher"),
+             f"{key} 的效益方向與維度不符")
+        if "repair" in rule:
+            need(text(rule["repair"]) and rule["repair"] in methods, f"{key} 修正策略未授權")
+
+
+def native_effect(rule, row):
+    values = (row["old"], row["best"], row["new"])
+    signed = score = None
+    action = "verify"
+    if all(number(v) and v >= 0 for v in values):
+        signed = row["new"] - row["best"]
+        if rule["axis"] in COSTS:
+            signed = -signed
+        magnitude = 2 if abs(signed) >= rule["major"] else 1
+        score = magnitude if signed > 0 else -magnitude if signed < 0 else 0
+        action = {-2: "replace", -1: "simplify", 0: "review", 1: "retain", 2: "strengthen"}[score]
+    return dict(row, **rule, gain=signed, score=score, action=action,
+                status="verified" if score is not None else "unknown")
+
+
+def prioritize_repairs(advice, observations, source):
+    # A rejected alternative is evidence about that trial, never proof of a
+    # defect in the best version. Do not carry the queue across input changes.
+    fresh = {r["strategy"] for r in advice["choices"] if r["reason"] == "untried" and not r["blocked"]}
+    queue = []
+    for row in reversed(observations):
+        if row["against"] != source or row["decision"] != "reject":
+            continue
+        for effect in row.get("effects", []):
+            if effect["score"] in (-2, -1):
+                queue.append(dict(metric=effect["id"], score=effect["score"], report=row["report"],
+                                  strategy=effect.get("repair"), failed=row["strategy"]))
+    queue.sort(key=lambda item: item["score"])
+    advice["repair_queue"] = queue
+    for item in queue:
+        if item["strategy"] in fresh:
+            advice["policy"]["native_repair"] = dict(item, previous_choice=advice["next"])
+            advice["next"] = item["strategy"]
+            break
+
+
 def validate(c):
     need(isinstance(c, dict) and c.get("schema_version") == 5, "契約需遷移到 schema_version 5，重新確認並鎖定")
     need(type(c.get("require_declared_diff", False)) is bool, "require_declared_diff 須為布林值")
@@ -299,6 +359,8 @@ def validate(c):
         need(len({tuple(m["cmd"]) for m in methods}) == len(methods), "策略命令不可重複")
         need(not plan and not any(o.get("checker") == "human" for o in outputs),
              "自動試作限單步且能自動驗收的契約，多步或人工工作請用 check")
+    if "ai_native" in c:
+        validate_native(c["ai_native"], metrics, {m["id"] for m in strategies(c.get("learning", {}))})
     return c
 
 
@@ -564,6 +626,12 @@ def check(locked, baseline, candidate, state=None, root=None, approvals=None,
     result = {"decision": "blocked", "reasons": [], "lock": lock_id}
     why = result["reasons"]
     detail = {"tests": [], "outputs": [], "metrics": []}
+    rules = c.get("ai_native", {})
+    if rules:
+        # Early exits (including modified judges) cannot supply evidence.
+        effects = {key: native_effect(rule, dict(id=key, old=None, best=None, new=None))
+                   for key, rule in rules.items()}
+        result["effects"] = list(effects.values())
 
     before = tree(candidate)
     new = result["candidate"] = digest(before)
@@ -668,6 +736,16 @@ def check(locked, baseline, candidate, state=None, root=None, approvals=None,
             peak = progress["peaks"].get(m["id"], old_value)
             r = {"id": m["id"], "old": old_value, "best": peak, "new": new_value}
             detail["metrics"].append(r | {"old_log": old_log, "new_log": new_log})
+            if m["id"] in rules:
+                if old_value is not None and new_value is not None:
+                    r["best"] = (max if m["better"] == "higher" else min)(peak, old_value)
+                effect = effects[m["id"]]
+                effect.update(native_effect(rules[m["id"]], r))
+                if effect["score"] is None:
+                    holds.append(f"AI 效益未知：{m['id']}")
+                    continue
+                if effect["score"] < 0:
+                    failures.append(f"AI 效益退步：{m['id']}（{effect['score']}）")
             if old_value is None or new_value is None:
                 holds.append(f"量不到數字：{m['id']}")
                 continue
@@ -682,7 +760,7 @@ def check(locked, baseline, candidate, state=None, root=None, approvals=None,
             if (m.get("role", "goal") == "goal" and "target" not in m
                     and direction * (new_value - r["old"]) < m["min_gain"]):
                 unmet.append(f"未達原始改善要求：{m['id']}")
-            if gain < -m.get("max_loss", 0):
+            if m["id"] not in rules and gain < -m.get("max_loss", 0):
                 failures.append(f"變差：{m['id']}（{old_value} → {new_value}）")
             elif m.get("role", "goal") == "goal" and gain >= m["min_gain"]:
                 gains.append(m["id"])
@@ -714,6 +792,8 @@ def check(locked, baseline, candidate, state=None, root=None, approvals=None,
         result.update(decision="no_gain", reasons=unmet)
     elif recheck:
         result.update(decision="no_gain", reasons=["重驗最佳候選通過，沒有新改善"], reverified=True)
+    elif rules and not any(e["score"] > 0 for e in result["effects"]):
+        result.update(decision="no_gain", reasons=["沒有實測的 AI 運行改善"])
     elif gains:
         result["decision"] = "accept_candidate"
         detail["inventory"] = before
@@ -983,6 +1063,7 @@ def verified_history(path, book, scope):
             if "comparison" in raw:
                 comparisons.append(raw["comparison"])
             observations.append(dict(row, measured={m["id"]: m for m in raw.get("metrics", [])},
+                                     effects=raw.get("effects", []),
                                      automatic=raw.get("auto"), pair_id=trial.get("pair"),
                                      deferred=raw.get("deferred_strategy"), decision="blocked" if raw.get("inconclusive")
                                      else row["decision"],
@@ -1073,6 +1154,8 @@ def advice(book, locked, scope, history, hints):
             "step_limit" if used >= policy["max_steps"] else "exhausted" if not advice["next"] else None)
     if stop:
         advice["next"] = None
+    elif "ai_native" in contract:
+        prioritize_repairs(advice, observations, book["best"])
     if hints:
         advice["experience"] = {"applied": cold and not stop}
     advice["last_comparison"] = comparisons[-1] if comparisons else None
